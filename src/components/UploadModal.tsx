@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { X, Mic, Upload, Sparkles, Wand2, Square, Play, Pause, RefreshCw, CheckCircle2, FileAudio, AlertCircle } from 'lucide-react';
 import type { Folder, MediaItem, MediaType } from '../types';
-import { classifyImage, type ClassificationResult } from '../services/aiClassifier';
+import { classifyImage, classifyText, type ClassificationResult } from '../services/aiClassifier';
 import { startAudioRecording, transcribeAudioFile } from '../services/speechRecognition';
 import { blobToDataUrl } from '../services/storage';
 
@@ -30,6 +30,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
   const [isAnalyzingImage, setIsAnalyzingImage] = useState(false);
   const [aiResult, setAiResult] = useState<ClassificationResult | null>(null);
+
+  // Video
+  const [videoDataUrl, setVideoDataUrl] = useState<string | null>(null);
+  const [videoError, setVideoError] = useState<string | null>(null);
 
   // Audio
   const [audioSource, setAudioSource] = useState<'record' | 'file'>('record');
@@ -140,8 +144,25 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const resetForm = () => {
     setTitle(''); setAuthor(''); setCaption('');
     setPhotoDataUrl(null); setAiResult(null);
+    setVideoDataUrl(null); setVideoError(null);
     setAudioDataUrl(null); setAudioTranscript('');
     setRecordingSeconds(0); setMicError(null);
+  };
+
+  const handleVideoSelect = async (file: File) => {
+    setVideoError(null);
+    if (file.size > 35 * 1024 * 1024) {
+      setVideoError('Il video supera i 35 MB. Scegli un video più breve o compresso.');
+      return;
+    }
+    if (!title) setTitle(file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' '));
+    const dataUrl = await blobToDataUrl(file);
+    setVideoDataUrl(dataUrl);
+    const res = classifyText(`${file.name} ${title} ${caption}`, folders);
+    setAiResult(res);
+    if (currentFolderId === 'all' && res.suggestedFolderId !== 'generale') {
+      setSelectedFolderId(res.suggestedFolderId);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -149,18 +170,26 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     if (!title.trim() || !author.trim()) return;
     setIsSubmitting(true);
     try {
-      const tags = ['18anni', 'andrea', ...(aiResult?.tags || [])];
+      const finalAi = aiResult || (activeTab !== 'photo'
+        ? classifyText(`${title} ${caption} ${audioTranscript}`, folders)
+        : null);
+      const tags = ['compleanno', 'andrea', ...(finalAi?.tags || [])];
+      const mediaDataUrl =
+        activeTab === 'photo' ? photoDataUrl :
+        activeTab === 'video' ? videoDataUrl :
+        activeTab === 'audio' ? audioDataUrl :
+        undefined;
       await onSaveItem({
         type: activeTab,
         title: title.trim(),
         caption: caption.trim() || undefined,
         author: author.trim(),
-        folderId: selectedFolderId || 'generale',
+        folderId: selectedFolderId || finalAi?.suggestedFolderId || 'generale',
         tags,
-        dataUrl: (activeTab === 'photo' ? photoDataUrl : activeTab === 'audio' ? audioDataUrl : undefined) || undefined,
+        dataUrl: mediaDataUrl || undefined,
         audioDuration: activeTab === 'audio' ? audioDuration : undefined,
         audioTranscript: activeTab === 'audio' ? audioTranscript : undefined,
-        detectedCategory: aiResult?.folderName || undefined
+        detectedCategory: finalAi?.folderName || undefined
       });
       resetForm();
       onClose();
@@ -171,6 +200,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
 
   const tabs: { key: MediaType; label: string; emoji: string }[] = [
     { key: 'photo', label: 'Foto', emoji: '📷' },
+    { key: 'video', label: 'Video', emoji: '🎬' },
     { key: 'audio', label: 'Vocale', emoji: '🎙️' },
     { key: 'text',  label: 'Dedica', emoji: '💌' }
   ];
@@ -271,6 +301,53 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                       ) : null}
                     </div>
                   </div>
+                )}
+              </div>
+            )}
+
+            {/* ── VIDEO TAB ── */}
+            {activeTab === 'video' && (
+              <div>
+                {!videoDataUrl ? (
+                  <label style={{
+                    display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+                    gap: 10, padding: '36px 20px',
+                    border: '2px dashed var(--border-2)', borderRadius: 12,
+                    background: 'var(--surface-2)', cursor: 'pointer', textAlign: 'center',
+                  }}>
+                    <Upload size={28} color="var(--gold)" />
+                    <div>
+                      <p style={{ fontSize: 14, fontWeight: 600, color: 'var(--text)' }}>Scegli un video ricordo</p>
+                      <p style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>MP4, MOV, WebM (max 35 MB)</p>
+                    </div>
+                    <input
+                      type="file"
+                      accept="video/*"
+                      style={{ display: 'none' }}
+                      onChange={e => e.target.files?.[0] && handleVideoSelect(e.target.files[0])}
+                    />
+                  </label>
+                ) : (
+                  <div style={{ borderRadius: 12, overflow: 'hidden', border: '1px solid var(--border)', background: '#0f172a' }}>
+                    <div style={{ position: 'relative' }}>
+                      <video src={videoDataUrl} controls playsInline style={{ width: '100%', maxHeight: 240, display: 'block' }} />
+                      <button
+                        type="button"
+                        onClick={() => { setVideoDataUrl(null); setAiResult(null); }}
+                        style={{
+                          position: 'absolute', top: 8, right: 8,
+                          background: 'rgba(0,0,0,0.65)', color: '#fff',
+                          border: 'none', borderRadius: 99, width: 28, height: 28,
+                          display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
+                        }}
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {videoError && (
+                  <p style={{ fontSize: 12, color: '#ef4444', marginTop: 8 }}>{videoError}</p>
                 )}
               </div>
             )}
@@ -469,7 +546,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             {/* Submit */}
             <button
               type="submit"
-              disabled={isSubmitting || (activeTab === 'photo' && !photoDataUrl) || (activeTab === 'audio' && !audioDataUrl)}
+              disabled={isSubmitting || (activeTab === 'photo' && !photoDataUrl) || (activeTab === 'video' && !videoDataUrl) || (activeTab === 'audio' && !audioDataUrl)}
               className="btn btn-gold"
               style={{ width: '100%', padding: '13px 20px', fontSize: 14, borderRadius: 10 }}
             >

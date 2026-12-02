@@ -3,7 +3,7 @@ import { Camera, Mic, Heart, Film, Sparkles, Wand2, ShieldCheck } from 'lucide-r
 import confetti from 'canvas-confetti';
 
 interface HeroBannerProps {
-  onOpenUpload: (tab: 'photo' | 'audio' | 'text') => void;
+  onOpenUpload: (tab: 'photo' | 'video' | 'audio' | 'text') => void;
   onOpenSlideshow: () => void;
 }
 

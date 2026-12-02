@@ -1,4 +1,4 @@
-export type MediaType = 'photo' | 'audio' | 'text';
+export type MediaType = 'photo' | 'video' | 'audio' | 'text';
 
 export interface ReactionCounts {
   '❤️': number;

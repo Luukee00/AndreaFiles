@@ -1,6 +1,8 @@
 import Dexie, { type Table } from 'dexie';
 import type { Folder, MediaItem, ReactionCounts } from '../types';
 
+const API_BASE = (import.meta as any).env?.VITE_API_URL || '';
+
 export class AndreaDatabase extends Dexie {
   items!: Table<MediaItem, string>;
   folders!: Table<Folder, string>;
@@ -26,66 +28,9 @@ export const DEFAULT_FOLDERS: Folder[] = [
   { id: 'generale',  name: 'Momenti & Dediche',     icon: '✨', description: 'Pensieri liberi e foto spontanee', color: '#eab308', bgGradient: 'from-yellow-500/20 to-amber-600/20', isDefault: true, createdAt: 7 }
 ];
 
-const SAMPLE_MEMORIES: MediaItem[] = [
-  {
-    id: 'sample-1', type: 'photo', title: 'Tramonto a Gallipoli',
-    caption: 'Estate indimenticabile prima dei 18 anni!',
-    author: 'Marco & Matteo', folderId: 'mare', tags: ['mare', 'estate', 'tramonto'],
-    timestamp: Date.now() - 1000 * 60 * 60 * 24 * 45,
-    dataUrl: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=900&q=75',
-    reactions: { '❤️': 18, '🔥': 14, '😂': 6, '🥂': 10, '🎉': 12 }, isFavorite: true, detectedCategory: 'Mare & Spiaggia'
-  },
-  {
-    id: 'sample-2', type: 'audio', title: 'Auguri da Londra!',
-    caption: 'Non potevo mancare agli auguri anche da qui.',
-    author: 'Giulia', folderId: 'generale', tags: ['auguri', 'vocale'],
-    timestamp: Date.now() - 1000 * 60 * 60 * 12,
-    audioDuration: 28, audioTranscript: 'Andre! Augurissimi di buon diciottesimo! Finalmente maggiorenne! Ricordati che adesso le responsabilità aumentano ma le serate rimangono le stesse! Ti voglio un mondo di bene!',
-    reactions: { '❤️': 24, '🔥': 9, '😂': 4, '🥂': 16, '🎉': 19 }, isFavorite: true, detectedCategory: 'Momenti & Dediche'
-  },
-  {
-    id: 'sample-3', type: 'photo', title: 'In cima alle Dolomiti',
-    caption: 'Tre ore di salita per scoprire che avevi dimenticato i panini in rifugio.',
-    author: 'Lorenzo', folderId: 'montagna', tags: ['montagna', 'trekking'],
-    timestamp: Date.now() - 1000 * 60 * 60 * 24 * 120,
-    dataUrl: 'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=900&q=75',
-    reactions: { '❤️': 11, '🔥': 7, '😂': 22, '🥂': 5, '🎉': 9 }, detectedCategory: 'Montagna & Trekking'
-  },
-  {
-    id: 'sample-4', type: 'text', title: 'Lettera aperta per i tuoi 18 anni',
-    caption: 'Caro Andrea, sembra ieri che ci scambiavamo le figurine alle medie. Ne abbiamo passate di tutti i colori: gite scolastiche, le prime uscite serali e notti intere a parlare di futuro. Sono fiero dell\'amico che sei diventato. Buon 18°!',
-    author: 'Sara', folderId: 'scuola', tags: ['dedica', 'amicizia'],
-    timestamp: Date.now() - 1000 * 60 * 60 * 4,
-    reactions: { '❤️': 35, '🔥': 12, '😂': 2, '🥂': 18, '🎉': 25 }, isFavorite: true, detectedCategory: 'Scuola & Cazzeggio'
-  },
-  {
-    id: 'sample-5', type: 'photo', title: 'La doppietta storica al torneo',
-    caption: "L'unica volta nella vita in cui hai tirato all'incrocio dei pali!",
-    author: 'Federico', folderId: 'sport', tags: ['calcio', 'vittoria'],
-    timestamp: Date.now() - 1000 * 60 * 60 * 24 * 200,
-    dataUrl: 'https://images.unsplash.com/photo-1574629810360-7efbbe195018?auto=format&fit=crop&w=900&q=75',
-    reactions: { '❤️': 15, '🔥': 28, '😂': 10, '🥂': 8, '🎉': 14 }, detectedCategory: 'Sport & Calcetto'
-  },
-  {
-    id: 'sample-6', type: 'photo', title: 'Capodanno indimenticabile',
-    caption: 'Prima che Andrea si addormentasse sul divano a mezzanotte e mezza.',
-    author: 'Chiara & Gruppo', folderId: 'feste', tags: ['festa', 'capodanno'],
-    timestamp: Date.now() - 1000 * 60 * 60 * 24 * 250,
-    dataUrl: 'https://images.unsplash.com/photo-1492684223066-81342ee5ff30?auto=format&fit=crop&w=900&q=75',
-    reactions: { '❤️': 19, '🔥': 15, '😂': 31, '🥂': 21, '🎉': 17 }, detectedCategory: 'Feste & Serate'
-  },
-  {
-    id: 'sample-7', type: 'text', title: 'Un brindisi al futuro 🥂',
-    caption: 'Diciotto anni sono il momento esatto in cui il mondo inizia a guardrti in modo diverso. Prenditi cura di chi sei, continua a essere quel casino di persona che ci fa ridere ogni giorno. Salute!',
-    author: 'Luca', folderId: 'generale', tags: ['auguri', 'dedica'],
-    timestamp: Date.now() - 1000 * 60 * 60 * 8,
-    reactions: { '❤️': 22, '🔥': 8, '😂': 5, '🥂': 30, '🎉': 18 }, detectedCategory: 'Momenti & Dediche'
-  }
-];
-
 /* ────────────── HELPERS ────────────── */
 
-/** Convert a Blob to a base64 data URL (survives page reload) */
+/** Convert a Blob to a base64 data URL (survives page reload & DB storage) */
 export function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -95,20 +40,29 @@ export function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-/* ────────────── INIT ────────────── */
+async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: { 'Content-Type': 'application/json', ...(options?.headers || {}) },
+    ...options,
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`API ${res.status}: ${text || res.statusText}`);
+  }
+  if (res.status === 204) return undefined as T;
+  return res.json() as Promise<T>;
+}
+
+/* ────────────── INIT (local fallback) ────────────── */
 
 let initPromise: Promise<void> | null = null;
 
-function initializeDatabase(): Promise<void> {
+function initializeLocalFallback(): Promise<void> {
   if (!initPromise) {
     initPromise = (async () => {
       const folderCount = await db.folders.count();
       if (folderCount === 0) {
         await db.folders.bulkPut(DEFAULT_FOLDERS);
-      }
-      const itemCount = await db.items.count();
-      if (itemCount === 0) {
-        await db.items.bulkPut(SAMPLE_MEMORIES);
       }
     })();
   }
@@ -118,33 +72,67 @@ function initializeDatabase(): Promise<void> {
 /* ────────────── PUBLIC API ────────────── */
 
 export async function getAllFolders(): Promise<Folder[]> {
-  await initializeDatabase();
-  return db.folders.toArray();
+  try {
+    const folders = await apiFetch<Folder[]>('/api/folders');
+    // Sync to local cache
+    if (folders.length > 0) {
+      await db.folders.bulkPut(folders).catch(() => {});
+    }
+    return folders;
+  } catch (err) {
+    console.warn('Backend unreachable, using local fallback for folders:', err);
+    await initializeLocalFallback();
+    return db.folders.toArray();
+  }
 }
 
 export async function addFolder(folder: Omit<Folder, 'createdAt'>): Promise<Folder> {
-  const f: Folder = { ...folder, createdAt: Date.now() };
-  await db.folders.put(f);
-  return f;
+  try {
+    const created = await apiFetch<Folder>('/api/folders', {
+      method: 'POST',
+      body: JSON.stringify(folder),
+    });
+    await db.folders.put(created).catch(() => {});
+    return created;
+  } catch (err) {
+    console.warn('Backend unreachable, saving folder locally:', err);
+    const f: Folder = { ...folder, createdAt: Date.now() };
+    await db.folders.put(f);
+    return f;
+  }
 }
 
 export async function deleteFolder(id: string): Promise<void> {
-  await db.folders.delete(id);
-  const items = await db.items.where('folderId').equals(id).toArray();
+  try {
+    await apiFetch<void>(`/api/folders/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  } catch (err) {
+    console.warn('Backend unreachable, deleting folder locally:', err);
+  }
+  await db.folders.delete(id).catch(() => {});
+  const items = await db.items.where('folderId').equals(id).toArray().catch(() => []);
   for (const item of items) {
-    await db.items.update(item.id, { folderId: 'generale' });
+    await db.items.update(item.id, { folderId: 'generale' }).catch(() => {});
   }
 }
 
 export async function getAllItems(): Promise<MediaItem[]> {
-  await initializeDatabase();
-  return db.items.toArray();
+  try {
+    const items = await apiFetch<MediaItem[]>('/api/items');
+    if (items.length > 0) {
+      await db.items.bulkPut(items).catch(() => {});
+    }
+    return items;
+  } catch (err) {
+    console.warn('Backend unreachable, using local fallback for items:', err);
+    await initializeLocalFallback();
+    return db.items.toArray();
+  }
 }
 
 export async function addItem(
   item: Omit<MediaItem, 'reactions' | 'timestamp'> & { reactions?: Partial<ReactionCounts>; timestamp?: number }
 ): Promise<MediaItem> {
-  const newItem: MediaItem = {
+  const payload = {
     ...item,
     timestamp: item.timestamp ?? Date.now(),
     reactions: {
@@ -155,30 +143,83 @@ export async function addItem(
       '🎉': item.reactions?.['🎉'] ?? 1
     }
   };
-  await db.items.put(newItem);
-  return newItem;
+  try {
+    const created = await apiFetch<MediaItem>('/api/items', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    await db.items.put(created).catch(() => {});
+    return created;
+  } catch (err) {
+    console.warn('Backend unreachable, saving item locally:', err);
+    const newItem: MediaItem = payload as MediaItem;
+    await db.items.put(newItem);
+    return newItem;
+  }
+}
+
+export async function updateItem(
+  id: string,
+  patch: Partial<Pick<MediaItem, 'folderId' | 'title' | 'caption' | 'tags' | 'audioTranscript'>>
+): Promise<MediaItem | undefined> {
+  try {
+    const updated = await apiFetch<MediaItem>(`/api/items/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+    await db.items.put(updated).catch(() => {});
+    return updated;
+  } catch (err) {
+    console.warn('Backend unreachable, updating item locally:', err);
+    await db.items.update(id, patch).catch(() => {});
+    return db.items.get(id);
+  }
 }
 
 export async function deleteItem(id: string): Promise<void> {
-  await db.items.delete(id);
+  try {
+    await apiFetch<void>(`/api/items/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  } catch (err) {
+    console.warn('Backend unreachable, deleting item locally:', err);
+  }
+  await db.items.delete(id).catch(() => {});
 }
 
 export async function addReaction(id: string, emoji: keyof ReactionCounts): Promise<MediaItem | undefined> {
-  const item = await db.items.get(id);
-  if (item) {
-    item.reactions[emoji] = (item.reactions[emoji] || 0) + 1;
-    await db.items.put(item);
-    return item;
+  try {
+    const updated = await apiFetch<MediaItem>(
+      `/api/items/${encodeURIComponent(id)}/reactions/${encodeURIComponent(emoji)}`,
+      { method: 'POST' }
+    );
+    await db.items.put(updated).catch(() => {});
+    return updated;
+  } catch (err) {
+    console.warn('Backend unreachable, updating reaction locally:', err);
+    const item = await db.items.get(id);
+    if (item) {
+      item.reactions[emoji] = (item.reactions[emoji] || 0) + 1;
+      await db.items.put(item);
+      return item;
+    }
+    return undefined;
   }
-  return undefined;
 }
 
 export async function toggleFavorite(id: string): Promise<MediaItem | undefined> {
-  const item = await db.items.get(id);
-  if (item) {
-    item.isFavorite = !item.isFavorite;
-    await db.items.put(item);
-    return item;
+  try {
+    const updated = await apiFetch<MediaItem>(`/api/items/${encodeURIComponent(id)}/favorite`, {
+      method: 'POST',
+    });
+    await db.items.put(updated).catch(() => {});
+    return updated;
+  } catch (err) {
+    console.warn('Backend unreachable, toggling favorite locally:', err);
+    const item = await db.items.get(id);
+    if (item) {
+      item.isFavorite = !item.isFavorite;
+      await db.items.put(item);
+      return item;
+    }
+    return undefined;
   }
-  return undefined;
 }

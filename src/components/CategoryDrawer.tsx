@@ -51,6 +51,7 @@ export const CategoryDrawer: React.FC<CategoryDrawerProps> = ({
   isOpen, onClose, items, selectedCategory, onSelectCategory
 }) => {
   const photoCount = items.filter(i => i.type === 'photo').length;
+  const videoCount = items.filter(i => i.type === 'video').length;
   const audioCount = items.filter(i => i.type === 'audio').length;
   const textCount  = items.filter(i => i.type === 'text').length;
   // Derive AI categories dynamically from items — auto-updates when new items are added
@@ -103,6 +104,7 @@ export const CategoryDrawer: React.FC<CategoryDrawerProps> = ({
             Tipo
           </p>
           <DrawerItem emoji="🖼️" label="Foto"    count={photoCount} active={selectedCategory === 'photo'} onClick={() => select('photo')} />
+          <DrawerItem emoji="🎬" label="Video"   count={videoCount} active={selectedCategory === 'video'} onClick={() => select('video')} />
           <DrawerItem emoji="🎙️" label="Audio"   count={audioCount} active={selectedCategory === 'audio'} onClick={() => select('audio')} />
           <DrawerItem emoji="💌" label="Dediche" count={textCount}  active={selectedCategory === 'text'}  onClick={() => select('text')}  />
 

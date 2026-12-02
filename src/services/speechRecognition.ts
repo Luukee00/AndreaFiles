@@ -43,6 +43,8 @@ export function createSpeechRecognizer(
   recognition.maxAlternatives = 1;
 
   let currentTranscript = '';
+  let lastInterim = '';
+  let shouldBeListening = false;
 
   recognition.onresult = (event: any) => {
     let interim = '';
@@ -50,17 +52,36 @@ export function createSpeechRecognizer(
       const result = event.results[i];
       if (result.isFinal) {
         currentTranscript += result[0].transcript + ' ';
+        lastInterim = '';
         onTranscriptChange(currentTranscript.trim(), true);
       } else {
         interim += result[0].transcript;
-        onTranscriptChange((currentTranscript + ' ' + interim).trim(), false);
+      }
+    }
+    if (interim) {
+      lastInterim = interim;
+      onTranscriptChange((currentTranscript + ' ' + interim).trim(), false);
+    }
+  };
+
+  recognition.onend = () => {
+    if (lastInterim) {
+      currentTranscript += lastInterim + ' ';
+      lastInterim = '';
+      onTranscriptChange(currentTranscript.trim(), true);
+    }
+    if (shouldBeListening) {
+      try {
+        recognition.start();
+      } catch {
+        // Ignore if already started
       }
     }
   };
 
   recognition.onerror = (event: any) => {
     // 'no-speech' and 'audio-capture' are non-fatal; ignore them silently
-    if (event.error === 'no-speech' || event.error === 'audio-capture') return;
+    if (event.error === 'no-speech' || event.error === 'audio-capture' || event.error === 'aborted') return;
     console.warn('Speech recognition error:', event.error);
     if (onError) onError(event);
   };
@@ -68,6 +89,8 @@ export function createSpeechRecognizer(
   return {
     start: () => {
       currentTranscript = '';
+      lastInterim = '';
+      shouldBeListening = true;
       try {
         recognition.start();
       } catch (e) {
@@ -75,14 +98,15 @@ export function createSpeechRecognizer(
       }
     },
     stop: () => {
+      shouldBeListening = false;
       try {
         recognition.stop();
       } catch (e) {
         console.warn('Error stopping recognition:', e);
       }
-      return currentTranscript.trim();
+      return (currentTranscript + ' ' + lastInterim).trim();
     },
-    getFinalTranscript: () => currentTranscript.trim()
+    getFinalTranscript: () => (currentTranscript + ' ' + lastInterim).trim()
   };
 }
 

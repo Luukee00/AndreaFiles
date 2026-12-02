@@ -137,6 +137,19 @@ export const MediaCard: React.FC<MediaCardProps> = ({
         </div>
       )}
 
+      {/* 1b. VIDEO TYPE */}
+      {item.type === 'video' && item.dataUrl && (
+        <div className="relative overflow-hidden aspect-[4/3] bg-black mx-4 my-2 rounded-2xl">
+          <video
+            src={item.dataUrl}
+            controls
+            playsInline
+            preload="metadata"
+            className="w-full h-full object-cover"
+          />
+        </div>
+      )}
+
       {/* 2. AUDIO TYPE */}
       {item.type === 'audio' && (
         <div className="p-4 pt-2">

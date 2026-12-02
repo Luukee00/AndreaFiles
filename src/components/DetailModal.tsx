@@ -136,6 +136,18 @@ export const DetailModal: React.FC<DetailModalProps> = ({
           </div>
         )}
 
+        {/* ── VIDEO DETAIL ── */}
+        {item.type === 'video' && item.dataUrl && (
+          <div style={{ background: '#0f172a' }}>
+            <video
+              src={item.dataUrl}
+              controls
+              playsInline
+              style={{ width: '100%', maxHeight: 420, display: 'block' }}
+            />
+          </div>
+        )}
+
         {/* ── AUDIO DETAIL ── */}
         {item.type === 'audio' && (
           <div style={{

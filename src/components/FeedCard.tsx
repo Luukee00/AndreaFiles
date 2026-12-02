@@ -117,6 +117,40 @@ export const FeedCard: React.FC<FeedCardProps> = ({
         </div>
       )}
 
+      {/* ── VIDEO ── */}
+      {item.type === 'video' && item.dataUrl && (
+        <div
+          onClick={e => e.stopPropagation()}
+          style={{
+            position: 'relative',
+            width: '100%',
+            aspectRatio: '16/10',
+            overflow: 'hidden',
+            background: '#0f172a',
+          }}
+        >
+          <video
+            src={item.dataUrl}
+            controls
+            playsInline
+            preload="metadata"
+            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+          />
+          {item.detectedCategory && (
+            <div style={{
+              position: 'absolute', top: 10, left: 10,
+              background: 'rgba(255,255,255,0.90)',
+              borderRadius: 99, padding: '3px 10px',
+              fontSize: 11, fontWeight: 600, color: 'var(--text-2)',
+              backdropFilter: 'blur(6px)', border: '1px solid rgba(0,0,0,0.06)',
+              pointerEvents: 'none',
+            }}>
+              {item.detectedCategory}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ── AUDIO ── */}
       {item.type === 'audio' && (
         <div

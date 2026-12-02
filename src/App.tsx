@@ -51,7 +51,7 @@ export function App() {
 
     if (selectedFilter === 'all') {
       list = shuffleStable(list);
-    } else if (selectedFilter === 'photo' || selectedFilter === 'audio' || selectedFilter === 'text') {
+    } else if (selectedFilter === 'photo' || selectedFilter === 'video' || selectedFilter === 'audio' || selectedFilter === 'text') {
       list = list.filter(i => i.type === selectedFilter);
     } else {
       // AI category filter

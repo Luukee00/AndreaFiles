@@ -8,7 +8,45 @@ const PORT = process.env.PORT || 3001;
 
 // Middleware
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ limit: '50mb', extended: true }));
+
+function mapFolderRow(row) {
+  if (!row) return row;
+  return {
+    id: row.id,
+    name: row.name,
+    icon: row.icon,
+    description: row.description,
+    color: row.color,
+    bgGradient: row.bggradient ?? row.bgGradient ?? 'from-amber-500/20 to-orange-600/20',
+    isDefault: row.isdefault ?? row.isDefault ?? false,
+    createdAt: Number(row.createdat ?? row.createdAt ?? Date.now()),
+  };
+}
+
+function mapItemRow(row) {
+  if (!row) return row;
+  return {
+    id: row.id,
+    type: row.type,
+    title: row.title,
+    caption: row.caption ?? undefined,
+    author: row.author,
+    folderId: row.folderid ?? row.folderId ?? 'generale',
+    tags: row.tags || [],
+    timestamp: Number(row.timestamp ?? Date.now()),
+    dataUrl: row.dataurl ?? row.dataUrl ?? undefined,
+    thumbnailUrl: row.thumbnailurl ?? row.thumbnailUrl ?? undefined,
+    audioDuration: row.audioduration ?? row.audioDuration ?? undefined,
+    audioTranscript: row.audiotranscript ?? row.audioTranscript ?? undefined,
+    isTranscribing: row.istranscribing ?? row.isTranscribing ?? false,
+    reactions: typeof row.reactions === 'string' ? JSON.parse(row.reactions) : (row.reactions || { '❤️': 0, '🔥': 0, '😂': 0, '🥂': 0, '🎉': 1 }),
+    isFavorite: row.isfavorite ?? row.isFavorite ?? false,
+    detectedCategory: row.detectedcategory ?? row.detectedCategory ?? undefined,
+    aiSuggestedFolder: row.aisuggestedfolder ?? row.aiSuggestedFolder ?? undefined,
+  };
+}
 
 // Database connection
 const pool = new Pool({
@@ -88,7 +126,7 @@ async function initializeDatabase() {
 app.get('/api/folders', async (req, res) => {
   try {
     const result = await pool.query('SELECT * FROM folders ORDER BY createdAt');
-    res.json(result.rows);
+    res.json(result.rows.map(mapFolderRow));
   } catch (error) {
     console.error('Error fetching folders:', error);
     res.status(500).json({ error: 'Failed to fetch folders' });
@@ -102,10 +140,10 @@ app.post('/api/folders', async (req, res) => {
 
     const result = await pool.query(
       'INSERT INTO folders (id, name, icon, description, color, bgGradient, isDefault, createdAt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *',
-      [id, name, icon, description, color, bgGradient, isDefault, createdAt]
+      [id, name, icon, description, color, bgGradient, isDefault || false, createdAt]
     );
 
-    res.json(result.rows[0]);
+    res.json(mapFolderRow(result.rows[0]));
   } catch (error) {
     console.error('Error adding folder:', error);
     res.status(500).json({ error: 'Failed to add folder' });
@@ -130,10 +168,10 @@ app.delete('/api/folders/:id', async (req, res) => {
 });
 
 // Items
-app.get('/api/items', async (req, res) {
+app.get('/api/items', async (req, res) => {
   try {
     const result = await pool.query('SELECT * FROM items ORDER BY timestamp DESC');
-    res.json(result.rows);
+    res.json(result.rows.map(mapItemRow));
   } catch (error) {
     console.error('Error fetching items:', error);
     res.status(500).json({ error: 'Failed to fetch items' });
@@ -195,10 +233,43 @@ app.post('/api/items', async (req, res) => {
       ]
     );
 
-    res.json(result.rows[0]);
+    res.json(mapItemRow(result.rows[0]));
   } catch (error) {
     console.error('Error adding item:', error);
     res.status(500).json({ error: 'Failed to add item' });
+  }
+});
+
+app.patch('/api/items/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { folderId, title, caption, tags, audioTranscript } = req.body;
+    const updates = [];
+    const values = [];
+    let idx = 1;
+
+    if (folderId !== undefined) { updates.push(`folderId = $${idx++}`); values.push(folderId); }
+    if (title !== undefined) { updates.push(`title = $${idx++}`); values.push(title); }
+    if (caption !== undefined) { updates.push(`caption = $${idx++}`); values.push(caption); }
+    if (tags !== undefined) { updates.push(`tags = $${idx++}`); values.push(tags); }
+    if (audioTranscript !== undefined) { updates.push(`audioTranscript = $${idx++}`); values.push(audioTranscript); }
+
+    if (updates.length === 0) {
+      return res.status(400).json({ error: 'No fields to update' });
+    }
+
+    values.push(id);
+    const result = await pool.query(
+      `UPDATE items SET ${updates.join(', ')} WHERE id = $${idx} RETURNING *`,
+      values
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Item not found' });
+    }
+    res.json(mapItemRow(result.rows[0]));
+  } catch (error) {
+    console.error('Error updating item:', error);
+    res.status(500).json({ error: 'Failed to update item' });
   }
 });
 
@@ -234,7 +305,7 @@ app.post('/api/items/:id/reactions/:emoji', async (req, res) => {
 
     // Get updated item
     const updatedResult = await pool.query('SELECT * FROM items WHERE id = $1', [id]);
-    res.json(updatedResult.rows[0]);
+    res.json(mapItemRow(updatedResult.rows[0]));
   } catch (error) {
     console.error('Error adding reaction:', error);
     res.status(500).json({ error: 'Failed to add reaction' });
@@ -251,7 +322,8 @@ app.post('/api/items/:id/favorite', async (req, res) => {
       return res.status(404).json({ error: 'Item not found' });
     }
 
-    const isFavorite = !result.rows[0].isFavorite;
+    const currentFav = result.rows[0].isfavorite ?? result.rows[0].isFavorite ?? false;
+    const isFavorite = !currentFav;
 
     // Update item
     await pool.query(
@@ -261,7 +333,7 @@ app.post('/api/items/:id/favorite', async (req, res) => {
 
     // Get updated item
     const updatedResult = await pool.query('SELECT * FROM items WHERE id = $1', [id]);
-    res.json(updatedResult.rows[0]);
+    res.json(mapItemRow(updatedResult.rows[0]));
   } catch (error) {
     console.error('Error toggling favorite:', error);
     res.status(500).json({ error: 'Failed to toggle favorite' });
