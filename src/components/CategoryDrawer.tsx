@@ -49,7 +49,7 @@ function getCategoryEmoji(label: string): string {
 }
 
 export const CategoryDrawer: React.FC<CategoryDrawerProps> = ({
-  isOpen, onClose, items, selectedCategory, onSelectCategory
+  isOpen, onClose, items, selectedCategory, onSelectCategory, onOpenAdmin
 }) => {
   const photoCount = items.filter(i => i.type === 'photo').length;
   const videoCount = items.filter(i => i.type === 'video').length;
@@ -129,6 +129,18 @@ export const CategoryDrawer: React.FC<CategoryDrawerProps> = ({
                   onClick={() => select(cat.id)}
                 />
               ))}
+            </>
+          )}
+          {onOpenAdmin && (
+            <>
+              <div style={{ height: 1, background: 'var(--border)', margin: '8px 6px' }} />
+              <DrawerItem
+                emoji="🛡️"
+                label="Pannello Admin"
+                count={items.length}
+                active={false}
+                onClick={() => { onClose(); onOpenAdmin(); }}
+              />
             </>
           )}
         </div>
