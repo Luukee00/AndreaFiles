@@ -204,12 +204,63 @@ export async function startAudioRecording(
   };
 }
 
+let whisperPipelinePromise: Promise<any> | null = null;
+
+async function getWhisperPipeline() {
+  if (!whisperPipelinePromise) {
+    whisperPipelinePromise = (async () => {
+      const { pipeline } = await import('@huggingface/transformers');
+      return pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny');
+    })();
+  }
+  return whisperPipelinePromise;
+}
+
+async function decodeAudioTo16kMono(file: File): Promise<Float32Array> {
+  const arrayBuffer = await file.arrayBuffer();
+  const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+  const audioCtx = new AudioCtx({ sampleRate: 16000 });
+  try {
+    const decoded = await audioCtx.decodeAudioData(arrayBuffer);
+    if (decoded.sampleRate === 16000 && decoded.numberOfChannels === 1) {
+      return decoded.getChannelData(0);
+    }
+    const offlineCtx = new OfflineAudioContext(
+      1,
+      Math.ceil(decoded.duration * 16000),
+      16000
+    );
+    const source = offlineCtx.createBufferSource();
+    source.buffer = decoded;
+    source.connect(offlineCtx.destination);
+    source.start(0);
+    const rendered = await offlineCtx.startRendering();
+    return rendered.getChannelData(0);
+  } finally {
+    await audioCtx.close().catch(() => {});
+  }
+}
+
 /**
- * Transcribes an uploaded audio file.
- * Since browsers can't pipe a File through SpeechRecognition directly,
- * we return a sensible placeholder and let the user edit it manually.
+ * Transcribes an uploaded audio file in-browser using Whisper (Xenova/whisper-tiny).
  */
 export async function transcribeAudioFile(file: File): Promise<string> {
+  try {
+    const [audioData, transcriber] = await Promise.all([
+      decodeAudioTo16kMono(file),
+      getWhisperPipeline(),
+    ]);
+    const result = await transcriber(audioData, {
+      language: 'italian',
+      task: 'transcribe',
+    });
+    const text = (Array.isArray(result) ? result[0]?.text : result?.text) || '';
+    if (text.trim()) {
+      return text.trim();
+    }
+  } catch (err) {
+    console.warn('Whisper transcription fallback:', err);
+  }
   const name = file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
   return `Messaggio audio: "${name}"`;
 }

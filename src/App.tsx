@@ -1,11 +1,13 @@
 import { useState, useEffect, useMemo } from 'react';
 import type { Folder, MediaItem, MediaType, ReactionCounts } from './types';
-import { getAllFolders, getAllItems, addItem, deleteItem, addReaction, toggleFavorite } from './services/storage';
+import { getAllFolders, getAllItems, addItem, updateItem, deleteItem, addFolder, deleteFolder, addReaction, toggleFavorite } from './services/storage';
 import { Navbar } from './components/Navbar';
 import { CategoryDrawer } from './components/CategoryDrawer';
 import { FeedCard } from './components/FeedCard';
 import { DetailModal } from './components/DetailModal';
 import { UploadModal } from './components/UploadModal';
+import { AdminModal } from './components/AdminModal';
+import { NewFolderModal } from './components/NewFolderModal';
 import { IntroLoader } from './components/IntroLoader';
 
 type FilterKey = 'all' | MediaType | string;
@@ -28,6 +30,8 @@ export function App() {
 
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isUploadOpen, setIsUploadOpen] = useState(false);
+  const [isAdminOpen, setIsAdminOpen] = useState(false);
+  const [isNewFolderOpen, setIsNewFolderOpen] = useState(false);
   const [selectedFilter, setSelectedFilter] = useState<FilterKey>('all');
   const [activeItem, setActiveItem] = useState<MediaItem | null>(null);
 
@@ -191,6 +195,7 @@ export function App() {
         items={items}
         selectedCategory={selectedFilter}
         onSelectCategory={handleSelectCategory}
+        onOpenAdmin={() => setIsAdminOpen(true)}
       />
 
       {/* DETAIL MODAL */}
@@ -211,6 +216,37 @@ export function App() {
         currentFolderId="generale"
         onClose={() => setIsUploadOpen(false)}
         onSaveItem={handleSaveItem}
+      />
+
+      {/* ADMIN MODAL */}
+      <AdminModal
+        isOpen={isAdminOpen}
+        items={items}
+        folders={folders}
+        onClose={() => setIsAdminOpen(false)}
+        onUpdateItem={async (id, patch) => {
+          const updated = await updateItem(id, patch);
+          if (updated) {
+            setItems(prev => prev.map(i => (i.id === id ? updated : i)));
+          }
+        }}
+        onDeleteItem={handleDeleteItem}
+        onDeleteFolder={async (id) => {
+          await deleteFolder(id);
+          setFolders(prev => prev.filter(f => f.id !== id));
+          setItems(prev => prev.map(i => (i.folderId === id ? { ...i, folderId: 'generale' } : i)));
+        }}
+        onOpenNewFolder={() => setIsNewFolderOpen(true)}
+      />
+
+      {/* NEW FOLDER MODAL */}
+      <NewFolderModal
+        isOpen={isNewFolderOpen}
+        onClose={() => setIsNewFolderOpen(false)}
+        onCreateFolder={async (folderData) => {
+          const created = await addFolder({ ...folderData, id: `folder-${Date.now()}` });
+          setFolders(prev => [...prev, created]);
+        }}
       />
 
       {/* INTRO SEQUENCE LOADER */}

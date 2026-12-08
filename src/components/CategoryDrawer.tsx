@@ -15,6 +15,7 @@ interface CategoryDrawerProps {
   items: MediaItem[];
   selectedCategory: string;
   onSelectCategory: (cat: string) => void;
+  onOpenAdmin?: () => void;
 }
 
 function buildCategories(items: MediaItem[]): Category[] {
