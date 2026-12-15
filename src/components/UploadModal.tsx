@@ -1,10 +1,12 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { X, Mic, Upload, Sparkles, Square, Play, Pause, RefreshCw, CheckCircle2, FileAudio, AlertCircle } from 'lucide-react';
+import { upload } from '@vercel/blob/client';
 import type { Folder, MediaItem, MediaType } from '../types';
 import { startAudioRecording, transcribeAudioFile, isSpeechRecognitionSupported } from '../services/speechRecognition';
 import { blobToDataUrl } from '../services/storage';
 
 const MAX_PHOTO_BYTES = 2.8 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 250 * 1024 * 1024;
 
 async function optimizePhoto(file: File): Promise<Blob> {
   let bitmap: ImageBitmap | null = null;
@@ -82,6 +84,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
 
   // Video
   const [videoDataUrl, setVideoDataUrl] = useState<string | null>(null);
+  const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [videoUploadProgress, setVideoUploadProgress] = useState(0);
   const [videoError, setVideoError] = useState<string | null>(null);
 
   // Audio
@@ -207,7 +211,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const resetForm = () => {
     setTitle(''); setAuthor(''); setCaption('');
     setPhotoDataUrl(null); setPhotoError(null); setSubmitError(null);
-    setVideoDataUrl(null); setVideoError(null);
+    setVideoDataUrl(null); setVideoFile(null); setVideoUploadProgress(0); setVideoError(null);
     setAudioDataUrl(null); setAudioTranscript('');
     setTranscriptionError(null); setIsTranscribing(false);
     setRecordingSeconds(0); setMicError(null);
@@ -215,13 +219,16 @@ export const UploadModal: React.FC<UploadModalProps> = ({
 
   const handleVideoSelect = async (file: File) => {
     setVideoError(null);
-    if (file.size > 35 * 1024 * 1024) {
-      setVideoError('Il video supera i 35 MB. Scegli un video più breve o compresso.');
+    if (file.size > MAX_VIDEO_BYTES) {
+      setVideoFile(null);
+      setVideoDataUrl(null);
+      setVideoError('Il video supera i 250 MB. Scegli un video più breve o registralo in qualità HD.');
       return;
     }
     if (!title) setTitle(file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' '));
-    const dataUrl = await blobToDataUrl(file);
-    setVideoDataUrl(dataUrl);
+    setVideoFile(file);
+    setVideoUploadProgress(0);
+    setVideoDataUrl(URL.createObjectURL(file));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -231,11 +238,21 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     setSubmitError(null);
     try {
       const tags = ['compleanno', 'andrea'];
-      const mediaDataUrl =
+      let mediaDataUrl =
         activeTab === 'photo' ? photoDataUrl :
-        activeTab === 'video' ? videoDataUrl :
         activeTab === 'audio' ? audioDataUrl :
         undefined;
+      if (activeTab === 'video' && videoFile) {
+        setVideoUploadProgress(0);
+        const safeName = videoFile.name.replace(/[^a-zA-Z0-9._-]/g, '-');
+        const blob = await upload(`videos/${Date.now()}-${safeName || 'memory-video.mp4'}`, videoFile, {
+          access: 'public',
+          handleUploadUrl: '/api/blob-upload',
+          multipart: true,
+          onUploadProgress: progress => setVideoUploadProgress(progress.percentage),
+        });
+        mediaDataUrl = blob.url;
+      }
       await onSaveItem({
         type: activeTab,
         title: title.trim(),
@@ -252,9 +269,11 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       onClose();
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : 'Errore sconosciuto';
-      setSubmitError(message.includes('413') || message.includes('FUNCTION_PAYLOAD_TOO_LARGE')
-        ? 'Il file supera il limite di caricamento di Vercel. Prova con una foto più piccola.'
-        : `Il ricordo non è stato caricato. ${message}`);
+      setSubmitError(message.includes('Video storage non configurato')
+        ? 'Per caricare video lunghi, collega prima un Blob Store al progetto Vercel (Storage → Create → Blob).'
+        : message.includes('413') || message.includes('FUNCTION_PAYLOAD_TOO_LARGE')
+          ? 'Il file supera il limite di caricamento. Prova con una foto più piccola.'
+          : `Il ricordo non è stato caricato. ${message}`);
     } finally {
       setIsSubmitting(false);
     }
@@ -364,7 +383,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                     <Upload size={28} color="var(--gold)" />
                     <div>
                       <p style={{ fontSize: 14, fontWeight: 600, color: 'var(--text)' }}>Scegli un video ricordo</p>
-                      <p style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>MP4, MOV, WebM (max 35 MB)</p>
+                      <p style={{ fontSize: 12, color: 'var(--text-3)', marginTop: 2 }}>MP4, MOV, WebM · massimo 250 MB (circa 1 minuto in HD)</p>
                     </div>
                     <input
                       type="file"
@@ -379,7 +398,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                       <video src={videoDataUrl} controls playsInline style={{ width: '100%', maxHeight: 240, display: 'block' }} />
                       <button
                         type="button"
-                        onClick={() => setVideoDataUrl(null)}
+                        onClick={() => { setVideoDataUrl(null); setVideoFile(null); setVideoUploadProgress(0); }}
                         style={{
                           position: 'absolute', top: 8, right: 8,
                           background: 'rgba(0,0,0,0.65)', color: '#fff',
@@ -597,8 +616,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               className="btn btn-gold"
               style={{ width: '100%', padding: '13px 20px', fontSize: 14, borderRadius: 10 }}
             >
-              {isSubmitting
-                ? <><RefreshCw size={16} className="animate-spin" /> Salvataggio...</>
+                {isSubmitting
+                ? <><RefreshCw size={16} className="animate-spin" /> {activeTab === 'video' && videoFile ? `Caricamento video… ${videoUploadProgress}%` : 'Salvataggio...'}</>
                 : <><Sparkles size={16} /> Pubblica Ricordo</>
               }
             </button>

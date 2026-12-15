@@ -1,6 +1,8 @@
 const express = require('express');
 const cors = require('cors');
 const { Pool } = require('pg');
+const { del } = require('@vercel/blob');
+const { handleUpload } = require('@vercel/blob/client');
 require('dotenv').config();
 
 const app = express();
@@ -10,6 +12,27 @@ const PORT = process.env.PORT || 3001;
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
+
+app.post('/api/blob-upload', async (req, res) => {
+  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+    return res.status(503).json({ error: 'Video storage non configurato: collega un Vercel Blob Store al progetto.' });
+  }
+  try {
+    const result = await handleUpload({
+      body: req.body,
+      request: req,
+      onBeforeGenerateToken: async () => ({
+        allowedContentTypes: ['video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v', 'video/3gpp', 'video/mpeg'],
+        maximumSizeInBytes: 250 * 1024 * 1024,
+        addRandomSuffix: true,
+      }),
+    });
+    res.json(result);
+  } catch (error) {
+    console.error('Error authorizing video upload:', error);
+    res.status(400).json({ error: 'Non è stato possibile autorizzare il caricamento del video.' });
+  }
+});
 
 function mapFolderRow(row) {
   if (!row) return row;
@@ -46,6 +69,15 @@ function mapItemRow(row) {
     detectedCategory: row.detectedcategory ?? row.detectedCategory ?? undefined,
     aiSuggestedFolder: row.aisuggestedfolder ?? row.aiSuggestedFolder ?? undefined,
   };
+}
+
+function isVercelBlobUrl(value) {
+  if (typeof value !== 'string') return false;
+  try {
+    return new URL(value).hostname.endsWith('.blob.vercel-storage.com');
+  } catch {
+    return false;
+  }
 }
 
 // Database connection
@@ -303,7 +335,15 @@ app.patch('/api/items/:id', async (req, res) => {
 app.delete('/api/items/:id', async (req, res) => {
   try {
     const { id } = req.params;
+    const existing = await pool.query('SELECT dataUrl, thumbnailUrl FROM items WHERE id = $1', [id]);
     await pool.query('DELETE FROM items WHERE id = $1', [id]);
+    if (process.env.BLOB_READ_WRITE_TOKEN && existing.rows[0]) {
+      const blobUrls = [existing.rows[0].dataurl ?? existing.rows[0].dataUrl, existing.rows[0].thumbnailurl ?? existing.rows[0].thumbnailUrl].filter(isVercelBlobUrl);
+      for (const url of new Set(blobUrls)) {
+        try { await del(url); }
+        catch (error) { console.error('Could not remove media blob:', error); }
+      }
+    }
     res.status(204).send();
   } catch (error) {
     console.error('Error deleting item:', error);
