@@ -144,7 +144,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
             src={item.dataUrl}
             controls
             playsInline
-            preload="metadata"
+            preload="none"
             className="w-full h-full object-cover"
           />
         </div>

@@ -34,6 +34,7 @@ app.post('/api/blob-upload', async (req, res) => {
         }),
         urlOptions: {
           addRandomSuffix: true,
+          cacheControlMaxAge: 60 * 60 * 24 * 30,
         },
       }),
       webhookPublicKey: process.env.BLOB_WEBHOOK_PUBLIC_KEY,
