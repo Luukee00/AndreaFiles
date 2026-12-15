@@ -13,6 +13,10 @@ app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
+app.get('/api/blob-status', (_req, res) => {
+  res.json({ configured: Boolean(process.env.BLOB_READ_WRITE_TOKEN) });
+});
+
 app.post('/api/blob-upload', async (req, res) => {
   if (!process.env.BLOB_READ_WRITE_TOKEN) {
     return res.status(503).json({ error: 'Video storage non configurato: collega un Vercel Blob Store al progetto.' });
@@ -22,7 +26,7 @@ app.post('/api/blob-upload', async (req, res) => {
       body: req.body,
       request: req,
       onBeforeGenerateToken: async () => ({
-        allowedContentTypes: ['video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v', 'video/3gpp', 'video/mpeg'],
+        allowedContentTypes: ['video/*'],
         maximumSizeInBytes: 250 * 1024 * 1024,
         addRandomSuffix: true,
       }),

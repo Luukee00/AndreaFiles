@@ -86,6 +86,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const [videoDataUrl, setVideoDataUrl] = useState<string | null>(null);
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoUploadProgress, setVideoUploadProgress] = useState(0);
+  const [videoUploadPhase, setVideoUploadPhase] = useState<'authorizing' | 'uploading' | 'saving' | null>(null);
+  const [videoUploadNotice, setVideoUploadNotice] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
 
   // Audio
@@ -111,6 +113,11 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   useEffect(() => {
     if (currentFolderId !== 'all') setSelectedFolderId(currentFolderId);
   }, [currentFolderId]);
+  useEffect(() => {
+    if (videoUploadPhase !== 'authorizing') { setVideoUploadNotice(false); return; }
+    const timer = setTimeout(() => setVideoUploadNotice(true), 15000);
+    return () => clearTimeout(timer);
+  }, [videoUploadPhase]);
 
   if (!isOpen) return null;
 
@@ -211,7 +218,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const resetForm = () => {
     setTitle(''); setAuthor(''); setCaption('');
     setPhotoDataUrl(null); setPhotoError(null); setSubmitError(null);
-    setVideoDataUrl(null); setVideoFile(null); setVideoUploadProgress(0); setVideoError(null);
+    setVideoDataUrl(null); setVideoFile(null); setVideoUploadProgress(0); setVideoUploadPhase(null); setVideoError(null);
     setAudioDataUrl(null); setAudioTranscript('');
     setTranscriptionError(null); setIsTranscribing(false);
     setRecordingSeconds(0); setMicError(null);
@@ -244,14 +251,24 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         undefined;
       if (activeTab === 'video' && videoFile) {
         setVideoUploadProgress(0);
+        setVideoUploadPhase('authorizing');
+        const statusResponse = await fetch('/api/blob-status');
+        if (!statusResponse.ok) throw new Error('Non riesco a verificare lo storage video su Vercel.');
+        const blobStatus = await statusResponse.json() as { configured?: boolean };
+        if (!blobStatus.configured) throw new Error('Video storage non configurato');
+        setVideoUploadPhase('uploading');
         const safeName = videoFile.name.replace(/[^a-zA-Z0-9._-]/g, '-');
+        const extension = videoFile.name.split('.').pop()?.toLowerCase() || 'mp4';
+        const contentType = videoFile.type.startsWith('video/') ? videoFile.type : ({ mp4: 'video/mp4', mov: 'video/quicktime', m4v: 'video/x-m4v', webm: 'video/webm', '3gp': 'video/3gpp' }[extension] || 'video/mp4');
         const blob = await upload(`videos/${Date.now()}-${safeName || 'memory-video.mp4'}`, videoFile, {
           access: 'public',
+          contentType,
           handleUploadUrl: '/api/blob-upload',
           multipart: true,
-          onUploadProgress: progress => setVideoUploadProgress(progress.percentage),
+          onUploadProgress: progress => { setVideoUploadPhase('uploading'); setVideoUploadProgress(progress.percentage); },
         });
         mediaDataUrl = blob.url;
+        setVideoUploadPhase('saving');
       }
       await onSaveItem({
         type: activeTab,
@@ -271,11 +288,14 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       const message = cause instanceof Error ? cause.message : 'Errore sconosciuto';
       setSubmitError(message.includes('Video storage non configurato')
         ? 'Per caricare video lunghi, collega prima un Blob Store al progetto Vercel (Storage → Create → Blob).'
+        : message.includes('storage video su Vercel')
+          ? `${message} Controlla che l’API del progetto sia raggiungibile.`
         : message.includes('413') || message.includes('FUNCTION_PAYLOAD_TOO_LARGE')
-          ? 'Il file supera il limite di caricamento. Prova con una foto più piccola.'
+          ? 'Il file supera il limite di caricamento previsto.'
           : `Il ricordo non è stato caricato. ${message}`);
     } finally {
       setIsSubmitting(false);
+      setVideoUploadPhase(null);
     }
   };
 
@@ -609,6 +629,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               </select>
             </div>
 
+            {submitError && <p role="alert" style={{ margin: 0, padding: '10px 12px', borderRadius: 9, color: '#9f302a', background: '#fff1f0', border: '1px solid #f3c5c1', fontSize: 12 }}>{submitError}</p>}
+
             {/* Submit */}
             <button
               type="submit"
@@ -617,11 +639,11 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               style={{ width: '100%', padding: '13px 20px', fontSize: 14, borderRadius: 10 }}
             >
                 {isSubmitting
-                ? <><RefreshCw size={16} className="animate-spin" /> {activeTab === 'video' && videoFile ? `Caricamento video… ${videoUploadProgress}%` : 'Salvataggio...'}</>
+                ? <><RefreshCw size={16} className="animate-spin" /> {videoUploadPhase === 'authorizing' ? 'Connessione allo storage video…' : videoUploadPhase === 'uploading' ? `Caricamento video… ${videoUploadProgress}%` : videoUploadPhase === 'saving' ? 'Salvataggio ricordo…' : 'Salvataggio...'}</>
                 : <><Sparkles size={16} /> Pubblica Ricordo</>
               }
             </button>
-            {submitError && <p role="alert" style={{ margin: '-5px 0 0', padding: '10px 12px', borderRadius: 9, color: '#9f302a', background: '#fff1f0', border: '1px solid #f3c5c1', fontSize: 12 }}>{submitError}</p>}
+            {videoUploadNotice && <p role="status" style={{ margin: '-5px 0 0', color: 'var(--text-2)', fontSize: 12 }}>L’autorizzazione allo storage sta impiegando più del previsto. Se resta così, verifica che il Blob Store sia collegato all’ambiente Production.</p>}
           </div>
         </form>
       </div>
