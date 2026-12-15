@@ -131,6 +131,7 @@ export const FeedCard: React.FC<FeedCardProps> = ({
         >
           <video
             src={item.dataUrl}
+            poster={item.thumbnailUrl}
             controls
             playsInline
             preload="none"

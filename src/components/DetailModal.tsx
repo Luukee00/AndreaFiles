@@ -141,6 +141,7 @@ export const DetailModal: React.FC<DetailModalProps> = ({
           <div style={{ background: '#0f172a' }}>
             <video
               src={item.dataUrl}
+              poster={item.thumbnailUrl}
               controls
               playsInline
               style={{ width: '100%', maxHeight: 420, display: 'block' }}

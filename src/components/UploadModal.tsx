@@ -8,6 +8,59 @@ import { blobToDataUrl } from '../services/storage';
 const MAX_PHOTO_BYTES = 2.8 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 250 * 1024 * 1024;
 
+function captureVideoThumbnail(file: File): Promise<Blob> {
+  const sourceUrl = URL.createObjectURL(file);
+  const video = document.createElement('video');
+  video.preload = 'auto';
+  video.muted = true;
+  video.playsInline = true;
+  video.src = sourceUrl;
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(sourceUrl);
+    };
+    const fail = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error('Il browser non riesce a creare la copertina del video.'));
+    };
+    video.addEventListener('error', fail, { once: true });
+    video.addEventListener('loadeddata', () => {
+      const capture = () => {
+        try {
+          if (!video.videoWidth || !video.videoHeight) { fail(); return; }
+          const scale = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+          canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+          const context = canvas.getContext('2d');
+          if (!context) { fail(); return; }
+          context.drawImage(video, 0, 0, canvas.width, canvas.height);
+          canvas.toBlob(thumbnail => {
+            if (settled) return;
+            if (!thumbnail) { fail(); return; }
+            settled = true;
+            cleanup();
+            resolve(thumbnail);
+          }, 'image/jpeg', 0.8);
+        } catch { fail(); }
+      };
+
+      if (video.duration > 0.1) {
+        video.addEventListener('seeked', capture, { once: true });
+        video.currentTime = Math.min(0.1, video.duration / 2);
+      } else {
+        capture();
+      }
+    }, { once: true });
+  });
+}
+
 async function optimizePhoto(file: File): Promise<Blob> {
   let bitmap: ImageBitmap | null = null;
   let objectUrl: string | null = null;
@@ -85,6 +138,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   // Video
   const [videoDataUrl, setVideoDataUrl] = useState<string | null>(null);
   const [videoFile, setVideoFile] = useState<File | null>(null);
+  const [videoThumbnailUrl, setVideoThumbnailUrl] = useState<string | undefined>();
+  const [isPreparingVideoCover, setIsPreparingVideoCover] = useState(false);
   const [videoUploadProgress, setVideoUploadProgress] = useState(0);
   const [videoUploadPhase, setVideoUploadPhase] = useState<'authorizing' | 'uploading' | 'saving' | null>(null);
   const [videoUploadNotice, setVideoUploadNotice] = useState(false);
@@ -108,6 +163,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const audioPreviewRef = useRef<HTMLAudioElement | null>(null);
   const activeRecorderRef = useRef<any>(null);
   const timerRef = useRef<any>(null);
+  const videoThumbnailRequestRef = useRef(0);
 
   useEffect(() => { setActiveTab(initialTab); }, [initialTab]);
   useEffect(() => {
@@ -216,26 +272,47 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   };
 
   const resetForm = () => {
+    videoThumbnailRequestRef.current += 1;
+    if (videoDataUrl?.startsWith('blob:')) URL.revokeObjectURL(videoDataUrl);
+    if (videoThumbnailUrl?.startsWith('blob:')) URL.revokeObjectURL(videoThumbnailUrl);
     setTitle(''); setAuthor(''); setCaption('');
     setPhotoDataUrl(null); setPhotoError(null); setSubmitError(null);
-    setVideoDataUrl(null); setVideoFile(null); setVideoUploadProgress(0); setVideoUploadPhase(null); setVideoError(null);
+    setVideoDataUrl(null); setVideoFile(null); setVideoThumbnailUrl(undefined); setIsPreparingVideoCover(false); setVideoUploadProgress(0); setVideoUploadPhase(null); setVideoError(null);
     setAudioDataUrl(null); setAudioTranscript('');
     setTranscriptionError(null); setIsTranscribing(false);
     setRecordingSeconds(0); setMicError(null);
   };
 
   const handleVideoSelect = async (file: File) => {
+    const requestId = ++videoThumbnailRequestRef.current;
     setVideoError(null);
     if (file.size > MAX_VIDEO_BYTES) {
+      if (videoDataUrl?.startsWith('blob:')) URL.revokeObjectURL(videoDataUrl);
+      if (videoThumbnailUrl?.startsWith('blob:')) URL.revokeObjectURL(videoThumbnailUrl);
       setVideoFile(null);
       setVideoDataUrl(null);
+      setVideoThumbnailUrl(undefined);
+      setIsPreparingVideoCover(false);
       setVideoError('Il video supera i 250 MB. Scegli un video più breve o registralo in qualità HD.');
       return;
     }
     if (!title) setTitle(file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' '));
+    if (videoDataUrl?.startsWith('blob:')) URL.revokeObjectURL(videoDataUrl);
+    if (videoThumbnailUrl?.startsWith('blob:')) URL.revokeObjectURL(videoThumbnailUrl);
     setVideoFile(file);
     setVideoUploadProgress(0);
     setVideoDataUrl(URL.createObjectURL(file));
+    setVideoThumbnailUrl(undefined);
+    setIsPreparingVideoCover(true);
+    try {
+      const thumbnail = await captureVideoThumbnail(file);
+      if (requestId === videoThumbnailRequestRef.current) setVideoThumbnailUrl(URL.createObjectURL(thumbnail));
+    } catch (cause) {
+      console.warn('Could not generate video cover:', cause);
+      if (requestId === videoThumbnailRequestRef.current) setVideoThumbnailUrl(undefined);
+    } finally {
+      if (requestId === videoThumbnailRequestRef.current) setIsPreparingVideoCover(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -249,6 +326,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         activeTab === 'photo' ? photoDataUrl :
         activeTab === 'audio' ? audioDataUrl :
         undefined;
+      let mediaThumbnailUrl: string | undefined;
       if (activeTab === 'video' && videoFile) {
         setVideoUploadProgress(0);
         setVideoUploadPhase('authorizing');
@@ -269,6 +347,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         });
         mediaDataUrl = blob.url;
         setVideoUploadPhase('saving');
+        if (videoThumbnailUrl) {
+          const thumbnail = await fetch(videoThumbnailUrl).then(response => response.blob());
+          mediaThumbnailUrl = await blobToDataUrl(thumbnail);
+        }
       }
       await onSaveItem({
         type: activeTab,
@@ -278,6 +360,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         folderId: selectedFolderId || 'generale',
         tags,
         dataUrl: mediaDataUrl || undefined,
+        thumbnailUrl: mediaThumbnailUrl,
         audioDuration: activeTab === 'audio' ? audioDuration : undefined,
         audioTranscript: activeTab === 'audio' ? audioTranscript : undefined,
         detectedCategory: undefined
@@ -415,10 +498,15 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                 ) : (
                   <div style={{ borderRadius: 12, overflow: 'hidden', border: '1px solid var(--border)', background: '#0f172a' }}>
                     <div style={{ position: 'relative' }}>
-                      <video src={videoDataUrl} controls playsInline style={{ width: '100%', maxHeight: 240, display: 'block' }} />
+                      <video src={videoDataUrl} poster={videoThumbnailUrl} controls playsInline style={{ width: '100%', maxHeight: 240, display: 'block' }} />
                       <button
                         type="button"
-                        onClick={() => { setVideoDataUrl(null); setVideoFile(null); setVideoUploadProgress(0); }}
+                        onClick={() => {
+                          videoThumbnailRequestRef.current += 1;
+                          if (videoDataUrl?.startsWith('blob:')) URL.revokeObjectURL(videoDataUrl);
+                          if (videoThumbnailUrl?.startsWith('blob:')) URL.revokeObjectURL(videoThumbnailUrl);
+                          setVideoDataUrl(null); setVideoFile(null); setVideoThumbnailUrl(undefined); setIsPreparingVideoCover(false); setVideoUploadProgress(0);
+                        }}
                         style={{
                           position: 'absolute', top: 8, right: 8,
                           background: 'rgba(0,0,0,0.65)', color: '#fff',
@@ -634,13 +722,13 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             {/* Submit */}
             <button
               type="submit"
-              disabled={isSubmitting || isPreparingPhoto || isTranscribing || (activeTab === 'photo' && !photoDataUrl) || (activeTab === 'video' && !videoDataUrl) || (activeTab === 'audio' && !audioDataUrl)}
+              disabled={isSubmitting || isPreparingPhoto || isPreparingVideoCover || isTranscribing || (activeTab === 'photo' && !photoDataUrl) || (activeTab === 'video' && !videoDataUrl) || (activeTab === 'audio' && !audioDataUrl)}
               className="btn btn-gold"
               style={{ width: '100%', padding: '13px 20px', fontSize: 14, borderRadius: 10 }}
             >
                 {isSubmitting
                 ? <><RefreshCw size={16} className="animate-spin" /> {videoUploadPhase === 'authorizing' ? 'Connessione allo storage video…' : videoUploadPhase === 'uploading' ? `Caricamento video… ${videoUploadProgress}%` : videoUploadPhase === 'saving' ? 'Salvataggio ricordo…' : 'Salvataggio...'}</>
-                : <><Sparkles size={16} /> Pubblica Ricordo</>
+                : isPreparingVideoCover ? <><RefreshCw size={16} className="animate-spin" /> Creo la copertina…</> : <><Sparkles size={16} /> Pubblica Ricordo</>
               }
             </button>
             {videoUploadNotice && <p role="status" style={{ margin: '-5px 0 0', color: 'var(--text-2)', fontSize: 12 }}>L’autorizzazione allo storage sta impiegando più del previsto. Se resta così, verifica che il Blob Store sia collegato all’ambiente Production.</p>}

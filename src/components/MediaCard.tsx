@@ -142,6 +142,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
         <div className="relative overflow-hidden aspect-[4/3] bg-black mx-4 my-2 rounded-2xl">
           <video
             src={item.dataUrl}
+            poster={item.thumbnailUrl}
             controls
             playsInline
             preload="none"
