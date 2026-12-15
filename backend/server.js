@@ -1,8 +1,8 @@
 const express = require('express');
 const cors = require('cors');
 const { Pool } = require('pg');
-const { del } = require('@vercel/blob');
-const { handleUpload } = require('@vercel/blob/client');
+const { del, issueSignedToken } = require('@vercel/blob');
+const { handleUploadPresigned } = require('@vercel/blob/client');
 require('dotenv').config();
 
 const app = express();
@@ -14,22 +14,29 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
 app.get('/api/blob-status', (_req, res) => {
-  res.json({ configured: Boolean(process.env.BLOB_READ_WRITE_TOKEN) });
+  res.json({ configured: Boolean(process.env.BLOB_STORE_ID && process.env.BLOB_WEBHOOK_PUBLIC_KEY) });
 });
 
 app.post('/api/blob-upload', async (req, res) => {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+  if (!process.env.BLOB_STORE_ID || !process.env.BLOB_WEBHOOK_PUBLIC_KEY) {
     return res.status(503).json({ error: 'Video storage non configurato: collega un Vercel Blob Store al progetto.' });
   }
   try {
-    const result = await handleUpload({
+    const result = await handleUploadPresigned({
       body: req.body,
       request: req,
-      onBeforeGenerateToken: async () => ({
-        allowedContentTypes: ['video/*'],
-        maximumSizeInBytes: 250 * 1024 * 1024,
-        addRandomSuffix: true,
+      getSignedToken: async pathname => ({
+        token: await issueSignedToken({
+          pathname,
+          operations: ['put'],
+          allowedContentTypes: ['video/*'],
+          maximumSizeInBytes: 250 * 1024 * 1024,
+        }),
+        urlOptions: {
+          addRandomSuffix: true,
+        },
       }),
+      webhookPublicKey: process.env.BLOB_WEBHOOK_PUBLIC_KEY,
     });
     res.json(result);
   } catch (error) {
@@ -341,7 +348,7 @@ app.delete('/api/items/:id', async (req, res) => {
     const { id } = req.params;
     const existing = await pool.query('SELECT dataUrl, thumbnailUrl FROM items WHERE id = $1', [id]);
     await pool.query('DELETE FROM items WHERE id = $1', [id]);
-    if (process.env.BLOB_READ_WRITE_TOKEN && existing.rows[0]) {
+    if (process.env.BLOB_STORE_ID && existing.rows[0]) {
       const blobUrls = [existing.rows[0].dataurl ?? existing.rows[0].dataUrl, existing.rows[0].thumbnailurl ?? existing.rows[0].thumbnailUrl].filter(isVercelBlobUrl);
       for (const url of new Set(blobUrls)) {
         try { await del(url); }
