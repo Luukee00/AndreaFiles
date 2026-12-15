@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { X, Mic, Upload, Sparkles, Square, Play, Pause, RefreshCw, CheckCircle2, FileAudio, AlertCircle } from 'lucide-react';
-import { upload } from '@vercel/blob/client';
+import { uploadPresigned } from '@vercel/blob/client';
 import type { Folder, MediaItem, MediaType } from '../types';
 import { startAudioRecording, transcribeAudioFile, isSpeechRecognitionSupported } from '../services/speechRecognition';
 import { blobToDataUrl } from '../services/storage';
@@ -260,7 +260,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         const safeName = videoFile.name.replace(/[^a-zA-Z0-9._-]/g, '-');
         const extension = videoFile.name.split('.').pop()?.toLowerCase() || 'mp4';
         const contentType = videoFile.type.startsWith('video/') ? videoFile.type : ({ mp4: 'video/mp4', mov: 'video/quicktime', m4v: 'video/x-m4v', webm: 'video/webm', '3gp': 'video/3gpp' }[extension] || 'video/mp4');
-        const blob = await upload(`videos/${Date.now()}-${safeName || 'memory-video.mp4'}`, videoFile, {
+        const blob = await uploadPresigned(`videos/${Date.now()}-${safeName || 'memory-video.mp4'}`, videoFile, {
           access: 'public',
           contentType,
           handleUploadUrl: '/api/blob-upload',
