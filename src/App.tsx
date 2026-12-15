@@ -12,19 +12,23 @@ import { IntroLoader } from './components/IntroLoader';
 
 type FilterKey = 'all' | MediaType | string;
 
-// Stable per-session shuffle using item IDs
-function shuffleStable(items: MediaItem[]): MediaItem[] {
-  const seed = items.reduce((acc, i) => acc + i.id.charCodeAt(0), 0);
-  return [...items].sort((a, b) => {
-    const ha = (a.id.charCodeAt(0) * 2654435761 + seed) >>> 0;
-    const hb = (b.id.charCodeAt(0) * 2654435761 + seed) >>> 0;
-    return ha - hb;
-  });
+// Random-looking order, stable during the current page session.
+function shuffleStable(items: MediaItem[], seed: number): MediaItem[] {
+  const keyFor = (id: string) => {
+    let hash = seed;
+    for (let index = 0; index < id.length; index += 1) {
+      hash = Math.imul(hash ^ id.charCodeAt(index), 16777619);
+    }
+    return hash >>> 0;
+  };
+
+  return [...items].sort((a, b) => keyFor(a.id) - keyFor(b.id) || a.id.localeCompare(b.id));
 }
 
 export function App() {
   const [folders, setFolders] = useState<Folder[]>([]);
   const [items, setItems] = useState<MediaItem[]>([]);
+  const [feedShuffleSeed] = useState(() => Math.floor(Math.random() * 0x7fffffff));
   const [isLoading, setIsLoading] = useState(true);
   const [showIntro, setShowIntro] = useState(true);
 
@@ -57,7 +61,7 @@ export function App() {
     let list = [...items];
 
     if (selectedFilter === 'all') {
-      list = shuffleStable(list);
+      list = shuffleStable(list, feedShuffleSeed);
     } else if (selectedFilter === 'photo' || selectedFilter === 'video' || selectedFilter === 'audio' || selectedFilter === 'text') {
       list = list.filter(i => i.type === selectedFilter);
     } else {
@@ -66,7 +70,7 @@ export function App() {
     }
 
     return list;
-  }, [items, selectedFilter]);
+  }, [items, selectedFilter, feedShuffleSeed]);
 
   /* ── Actions ── */
   const handleSaveItem = async (data: Omit<MediaItem, 'id' | 'reactions' | 'timestamp'>) => {
