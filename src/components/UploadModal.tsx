@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { X, Mic, Upload, Sparkles, Wand2, Square, Play, Pause, RefreshCw, CheckCircle2, FileAudio, AlertCircle } from 'lucide-react';
 import type { Folder, MediaItem, MediaType } from '../types';
 import { classifyImage, classifyText, type ClassificationResult } from '../services/aiClassifier';
-import { startAudioRecording, transcribeAudioFile } from '../services/speechRecognition';
+import { startAudioRecording, transcribeAudioFile, isSpeechRecognitionSupported } from '../services/speechRecognition';
 import { blobToDataUrl } from '../services/storage';
 
 interface UploadModalProps {
@@ -43,6 +43,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const [audioDuration, setAudioDuration] = useState(0);
   const [audioTranscript, setAudioTranscript] = useState('');
   const [isTranscribing, setIsTranscribing] = useState(false);
+  const [transcriptionError, setTranscriptionError] = useState<string | null>(null);
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
 
@@ -84,6 +85,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     setIsRecording(true);
     setRecordingSeconds(0);
     setAudioTranscript('');
+    setTranscriptionError(null);
 
     timerRef.current = setInterval(() => setRecordingSeconds(s => s + 1), 1000);
 
@@ -121,13 +123,27 @@ export const UploadModal: React.FC<UploadModalProps> = ({
       setAudioDuration(duration);
       if (transcript) setAudioTranscript(transcript);
       if (!title) setTitle(`Messaggio vocale (${duration}s)`);
+      setIsTranscribing(true);
+      setTranscriptionError(null);
+      try {
+        const finalTranscript = await transcribeAudioFile(blob);
+        setAudioTranscript(finalTranscript);
+      } catch (cause) {
+        const detail = cause instanceof Error ? cause.message : 'Errore sconosciuto';
+        setTranscriptionError(`Trascrizione automatica non riuscita: ${detail}${transcript ? ' Puoi correggere la bozza qui sotto.' : ' Puoi inserire il testo manualmente.'}`);
+      } finally {
+        setIsTranscribing(false);
+      }
     } catch (err) {
       console.error('Stop recording error:', err);
+      setMicError('Non è stato possibile elaborare la registrazione. Riprova.');
     }
   };
 
   const handleAudioFileSelect = async (file: File) => {
     if (!title) setTitle(file.name.replace(/\.[^/.]+$/, ''));
+    setAudioTranscript('');
+    setTranscriptionError(null);
     // ★ Convert to base64 immediately
     const dataUrl = await blobToDataUrl(file);
     setAudioDataUrl(dataUrl);
@@ -136,6 +152,9 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     try {
       const transcript = await transcribeAudioFile(file);
       setAudioTranscript(transcript);
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : 'Errore sconosciuto';
+      setTranscriptionError(`Trascrizione automatica non riuscita: ${detail} Puoi inserire il testo manualmente.`);
     } finally {
       setIsTranscribing(false);
     }
@@ -146,6 +165,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     setPhotoDataUrl(null); setAiResult(null);
     setVideoDataUrl(null); setVideoError(null);
     setAudioDataUrl(null); setAudioTranscript('');
+    setTranscriptionError(null); setIsTranscribing(false);
     setRecordingSeconds(0); setMicError(null);
   };
 
@@ -418,7 +438,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                           </p>
                           <p style={{ fontSize: 12, color: 'var(--text-3)', margin: 0 }}>
                             {isRecording
-                              ? 'Parla liberamente — la trascrizione è attiva in tempo reale'
+                              ? isSpeechRecognitionSupported() ? 'Anteprima dal browser; Whisper rifinisce la trascrizione al termine' : 'Whisper trascriverà l’audio al termine della registrazione'
                               : 'Fai gli auguri ad Andrea o racconta un ricordo'}
                           </p>
                         </div>
@@ -487,8 +507,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                 {/* Transcript editable */}
                 <div>
                   <label className="label">
-                    Trascrizione automatica
-                    {isTranscribing && <span style={{ fontWeight: 400, color: 'var(--text-3)', marginLeft: 6 }}>— trascrizione in corso...</span>}
+                    Trascrizione audio
+                    {isTranscribing && <span style={{ fontWeight: 400, color: 'var(--text-3)', marginLeft: 6 }}>— {audioTranscript ? 'miglioramento con Whisper in corso…' : 'trascrizione in corso… (al primo utilizzo il modello deve essere scaricato)'}</span>}
                   </label>
                   <textarea
                     className="input textarea"
@@ -497,6 +517,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                     value={audioTranscript}
                     onChange={e => setAudioTranscript(e.target.value)}
                   />
+                  {transcriptionError && <p role="alert" style={{ margin: '7px 0 0', padding: '9px 11px', borderRadius: 8, color: '#9f302a', background: '#fff1f0', border: '1px solid #f3c5c1', fontSize: 12 }}>{transcriptionError}</p>}
                 </div>
               </div>
             )}
@@ -546,7 +567,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             {/* Submit */}
             <button
               type="submit"
-              disabled={isSubmitting || (activeTab === 'photo' && !photoDataUrl) || (activeTab === 'video' && !videoDataUrl) || (activeTab === 'audio' && !audioDataUrl)}
+              disabled={isSubmitting || isTranscribing || (activeTab === 'photo' && !photoDataUrl) || (activeTab === 'video' && !videoDataUrl) || (activeTab === 'audio' && !audioDataUrl)}
               className="btn btn-gold"
               style={{ width: '100%', padding: '13px 20px', fontSize: 14, borderRadius: 10 }}
             >

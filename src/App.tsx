@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import type { Folder, MediaItem, MediaType, ReactionCounts } from './types';
-import { getAllFolders, getAllItems, addItem, updateItem, deleteItem, addFolder, deleteFolder, addReaction, toggleFavorite } from './services/storage';
+import { getAllFolders, getAllItems, addItem, updateItem, deleteItem, addFolder, updateFolder, deleteFolder, addReaction, toggleFavorite } from './services/storage';
 import { Navbar } from './components/Navbar';
 import { CategoryDrawer } from './components/CategoryDrawer';
 import { FeedCard } from './components/FeedCard';
@@ -32,8 +32,10 @@ export function App() {
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [isNewFolderOpen, setIsNewFolderOpen] = useState(false);
+  const [editingFolder, setEditingFolder] = useState<Folder | null>(null);
   const [selectedFilter, setSelectedFilter] = useState<FilterKey>('all');
   const [activeItem, setActiveItem] = useState<MediaItem | null>(null);
+  const [loadError, setLoadError] = useState('');
 
   const loadData = async () => {
     try {
@@ -42,6 +44,7 @@ export function App() {
       setItems(it);
     } catch (err) {
       console.error('Errore nel caricamento dei dati:', err);
+      setLoadError('Non riesco a collegarmi al database condiviso. Ricarica la pagina o riprova tra poco.');
     } finally {
       setIsLoading(false);
     }
@@ -109,6 +112,8 @@ export function App() {
         onOpenUpload={() => setIsUploadOpen(true)}
         totalCount={items.length}
       />
+
+      {loadError && <div role="alert" style={{ maxWidth: 680, width: 'calc(100% - 32px)', margin: '12px auto 0', padding: '10px 13px', borderRadius: 10, background: '#fff1f0', border: '1px solid #f3c5c1', color: '#9f302a', fontSize: 13 }}>{loadError}</div>}
 
       {/* Active filter chip (compact, dismissable) */}
       {selectedFilter !== 'all' && (
@@ -233,19 +238,28 @@ export function App() {
         onDeleteItem={handleDeleteItem}
         onDeleteFolder={async (id) => {
           await deleteFolder(id);
+          const destinationId = folders.find(folder => folder.id !== id)?.id;
           setFolders(prev => prev.filter(f => f.id !== id));
-          setItems(prev => prev.map(i => (i.folderId === id ? { ...i, folderId: 'generale' } : i)));
+          if (destinationId) setItems(prev => prev.map(i => (i.folderId === id ? { ...i, folderId: destinationId } : i)));
         }}
         onOpenNewFolder={() => setIsNewFolderOpen(true)}
+        onOpenUpload={() => setIsUploadOpen(true)}
+        onEditFolder={(folder) => { setEditingFolder(folder); setIsNewFolderOpen(true); }}
       />
 
       {/* NEW FOLDER MODAL */}
       <NewFolderModal
         isOpen={isNewFolderOpen}
-        onClose={() => setIsNewFolderOpen(false)}
+        initialFolder={editingFolder}
+        onClose={() => { setIsNewFolderOpen(false); setEditingFolder(null); }}
         onCreateFolder={async (folderData) => {
-          const created = await addFolder({ ...folderData, id: `folder-${Date.now()}` });
-          setFolders(prev => [...prev, created]);
+          if (editingFolder) {
+            const updated = await updateFolder(editingFolder.id, folderData);
+            setFolders(prev => prev.map(folder => folder.id === updated.id ? updated : folder));
+          } else {
+            const created = await addFolder(folderData);
+            setFolders(prev => [...prev, created]);
+          }
         }}
       />
 

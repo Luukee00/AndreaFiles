@@ -1,166 +1,84 @@
-import React, { useState } from 'react';
-import { X, FolderPlus, Sparkles } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { FolderPlus, X, Sparkles } from 'lucide-react';
 import type { Folder } from '../types';
 
 interface NewFolderModalProps {
   isOpen: boolean;
+  initialFolder?: Folder | null;
   onClose: () => void;
-  onCreateFolder: (folder: Omit<Folder, 'createdAt'>) => void;
+  onCreateFolder: (folder: Omit<Folder, 'createdAt'>) => Promise<void>;
 }
 
-const EMOJI_OPTIONS = ['🏖️', '🏔️', '🍾', '📚', '⚽', '👶', '✨', '🚗', '🍕', '🎮', '⛺', '✈️', '🎸', '🐶', '🎉', '🏖️', '🍻', '🎓'];
-const COLOR_OPTIONS = [
-  { name: 'Sky', hex: '#0ea5e9', gradient: 'from-cyan-500/20 to-blue-600/20' },
-  { name: 'Emerald', hex: '#10b981', gradient: 'from-emerald-500/20 to-teal-700/20' },
-  { name: 'Amber', hex: '#f59e0b', gradient: 'from-amber-500/20 to-orange-600/20' },
-  { name: 'Purple', hex: '#8b5cf6', gradient: 'from-purple-500/20 to-indigo-600/20' },
-  { name: 'Rose', hex: '#f43f5e', gradient: 'from-rose-500/20 to-pink-600/20' },
-  { name: 'Violet', hex: '#7c3aed', gradient: 'from-violet-500/20 to-fuchsia-600/20' }
+const EMOJIS = ['📁', '🏖️', '🏔️', '🍾', '📚', '⚽', '👶', '✨', '🚗', '🍕', '🎮', '⛺', '✈️', '🎸', '🐶', '🎉', '🍻', '🎓', '🌅', '🎂', '💌', '🏆'];
+const COLORS = [
+  { label: 'Oceano', color: '#0ea5e9', gradient: 'from-cyan-500/20 to-blue-600/20' },
+  { label: 'Bosco', color: '#10b981', gradient: 'from-emerald-500/20 to-teal-700/20' },
+  { label: 'Sole', color: '#f59e0b', gradient: 'from-amber-500/20 to-orange-600/20' },
+  { label: 'Lavanda', color: '#8b5cf6', gradient: 'from-purple-500/20 to-indigo-600/20' },
+  { label: 'Corallo', color: '#f43f5e', gradient: 'from-rose-500/20 to-pink-600/20' },
+  { label: 'Prugna', color: '#7c3aed', gradient: 'from-violet-500/20 to-fuchsia-600/20' },
 ];
 
-export const NewFolderModal: React.FC<NewFolderModalProps> = ({
-  isOpen,
-  onClose,
-  onCreateFolder
-}) => {
+export const NewFolderModal: React.FC<NewFolderModalProps> = ({ isOpen, initialFolder, onClose, onCreateFolder }) => {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [selectedEmoji, setSelectedEmoji] = useState('📁');
-  const [selectedColor, setSelectedColor] = useState(COLOR_OPTIONS[0]);
+  const [emoji, setEmoji] = useState('📁');
+  const [color, setColor] = useState(COLORS[0]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setName(initialFolder?.name ?? '');
+    setDescription(initialFolder?.description ?? '');
+    setEmoji(initialFolder?.icon ?? '📁');
+    setColor(COLORS.find(option => option.color === initialFolder?.color) ?? COLORS[0]);
+    setError('');
+  }, [isOpen, initialFolder]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim()) return;
-
-    const id = name.toLowerCase().replace(/[^a-z0-9]/g, '-') + '-' + Date.now().toString().slice(-4);
-    
-    onCreateFolder({
-      id,
-      name: name.trim(),
-      icon: selectedEmoji,
-      description: description.trim() || undefined,
-      color: selectedColor.hex,
-      bgGradient: selectedColor.gradient,
-      isDefault: false
-    });
-
-    setName('');
-    setDescription('');
-    onClose();
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!name.trim() || saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      await onCreateFolder({
+        id: initialFolder?.id ?? `folder-${crypto.randomUUID()}`,
+        name: name.trim(), icon: emoji, description: description.trim() || undefined,
+        color: color.color, bgGradient: color.gradient, isDefault: initialFolder?.isDefault ?? false,
+      });
+      onClose();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Non è stato possibile salvare la cartella.');
+    } finally { setSaving(false); }
   };
 
+  const fieldStyle: React.CSSProperties = { width: '100%', padding: '11px 13px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--surface-2)', color: 'var(--text)', font: 'inherit', fontSize: 14, outlineColor: 'var(--gold)' };
+  const labelStyle: React.CSSProperties = { display: 'block', marginBottom: 7, color: 'var(--text-2)', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.08em' };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="relative w-full max-w-md rounded-3xl border border-white/10 bg-[#0d1222] p-6 shadow-2xl">
-        {/* Close Button */}
-        <button
-          onClick={onClose}
-          className="absolute top-4 right-4 p-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-400 hover:text-white transition-colors"
-        >
-          <X className="w-5 h-5" />
-        </button>
-
-        {/* Title */}
-        <div className="flex items-center gap-3 mb-6">
-          <div className="flex items-center justify-center w-12 h-12 rounded-2xl bg-amber-500/20 text-amber-400 border border-amber-500/30">
-            <FolderPlus className="w-6 h-6" />
-          </div>
-          <div>
-            <h3 className="text-xl font-bold text-white">Nuova Cartella / Album</h3>
-            <p className="text-xs text-slate-400">Crea una nuova categoria per organizzare i file</p>
-          </div>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Folder Name */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
-              Nome Cartella *
-            </label>
-            <input
-              type="text"
-              required
-              placeholder="Es. Vacanze in Spagna, Gita 5ª Superiore..."
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full px-4 py-3 rounded-xl bg-slate-900/90 border border-white/10 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-amber-500 transition-colors"
-            />
-          </div>
-
-          {/* Emoji Picker */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
-              Icona Emoji
-            </label>
-            <div className="flex flex-wrap gap-2 p-2 rounded-xl bg-slate-900/50 border border-white/10 max-h-32 overflow-y-auto">
-              {EMOJI_OPTIONS.map((emoji) => (
-                <button
-                  type="button"
-                  key={emoji}
-                  onClick={() => setSelectedEmoji(emoji)}
-                  className={`w-9 h-9 rounded-lg text-lg flex items-center justify-center transition-all ${
-                    selectedEmoji === emoji
-                      ? 'bg-amber-500/30 border border-amber-500 scale-110'
-                      : 'hover:bg-white/10'
-                  }`}
-                >
-                  {emoji}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Color Selection */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
-              Colore Tema
-            </label>
-            <div className="flex items-center gap-3">
-              {COLOR_OPTIONS.map((color) => (
-                <button
-                  type="button"
-                  key={color.name}
-                  onClick={() => setSelectedColor(color)}
-                  style={{ backgroundColor: color.hex }}
-                  className={`w-8 h-8 rounded-full transition-transform ${
-                    selectedColor.name === color.name
-                      ? 'ring-4 ring-white/30 scale-110 shadow-lg'
-                      : 'opacity-70 hover:opacity-100'
-                  }`}
-                />
-              ))}
-            </div>
-          </div>
-
-          {/* Optional Description */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-2">
-              Descrizione (opzionale)
-            </label>
-            <input
-              type="text"
-              placeholder="Breve nota su questa cartella..."
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="w-full px-4 py-2.5 rounded-xl bg-slate-900/90 border border-white/10 text-white placeholder-slate-500 text-sm focus:outline-none focus:border-amber-500 transition-colors"
-            />
-          </div>
-
-          {/* Submit CTA */}
-          <div className="pt-2">
-            <button
-              type="submit"
-              disabled={!name.trim()}
-              className="w-full py-3.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-sm shadow-lg shadow-amber-500/20 disabled:opacity-50 transition-all flex items-center justify-center gap-2"
-            >
-              <Sparkles className="w-4 h-4" />
-              <span>Crea Cartella</span>
-            </button>
-          </div>
+    <div className="modal-backdrop" onClick={event => { if (event.target === event.currentTarget && !saving) onClose(); }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="folder-modal-title" className="modal-content" style={{ width: '100%', maxWidth: 480, maxHeight: '90vh', overflowY: 'auto' }}>
+        <header style={{ display: 'flex', alignItems: 'center', gap: 13, padding: '20px 22px', borderBottom: '1px solid var(--border)' }}>
+          <div style={{ width: 42, height: 42, borderRadius: 13, display: 'grid', placeItems: 'center', background: 'var(--gold-light)', color: 'var(--gold-dark)' }}><FolderPlus size={20} /></div>
+          <div style={{ flex: 1 }}><h2 id="folder-modal-title" style={{ fontSize: 17 }}>{initialFolder ? 'Modifica cartella' : 'Crea una cartella'}</h2><p style={{ margin: '3px 0 0', color: 'var(--text-3)', fontSize: 12 }}>Organizza i ricordi con un nome e un colore.</p></div>
+          <button type="button" className="btn-icon" onClick={onClose} aria-label="Chiudi"><X size={18} /></button>
+        </header>
+        <form onSubmit={submit} style={{ padding: 22, display: 'grid', gap: 18 }}>
+          <div><label style={labelStyle} htmlFor="folder-name">Nome cartella</label><input id="folder-name" autoFocus required maxLength={60} value={name} onChange={event => setName(event.target.value)} placeholder="Es. Estate in Sicilia" style={fieldStyle} /></div>
+          <div><label style={labelStyle}>Scegli un’icona</label><div style={{ display: 'grid', gridTemplateColumns: 'repeat(11, minmax(0, 1fr))', gap: 5 }}>
+            {EMOJIS.map(icon => <button key={icon} type="button" aria-label={`Icona ${icon}`} aria-pressed={emoji === icon} onClick={() => setEmoji(icon)} style={{ height: 35, borderRadius: 9, border: emoji === icon ? '2px solid var(--gold)' : '1px solid var(--border)', background: emoji === icon ? 'var(--gold-light)' : 'var(--surface)', fontSize: 17, cursor: 'pointer' }}>{icon}</button>)}
+          </div></div>
+          <div><label style={labelStyle}>Colore</label><div style={{ display: 'flex', gap: 11, flexWrap: 'wrap' }}>
+            {COLORS.map(option => <button key={option.label} type="button" aria-label={`Colore ${option.label}`} aria-pressed={color.color === option.color} onClick={() => setColor(option)} style={{ width: 32, height: 32, borderRadius: 99, background: option.color, border: 'none', cursor: 'pointer', outline: color.color === option.color ? '3px solid var(--surface)' : 'none', boxShadow: color.color === option.color ? `0 0 0 5px ${option.color}55` : 'none' }} />)}
+          </div></div>
+          <div><label style={labelStyle} htmlFor="folder-description">Descrizione <span style={{ fontWeight: 400, textTransform: 'none' }}>· facoltativa</span></label><textarea id="folder-description" maxLength={180} value={description} onChange={event => setDescription(event.target.value)} placeholder="Aggiungi un dettaglio per ricordare cosa raccoglie" rows={3} style={{ ...fieldStyle, resize: 'vertical' }} /></div>
+          {error && <p role="alert" style={{ margin: 0, padding: 10, borderRadius: 8, color: '#b42318', background: '#fef3f2', fontSize: 12 }}>{error}</p>}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 9, paddingTop: 4 }}><button type="button" className="btn btn-ghost" onClick={onClose} disabled={saving}>Annulla</button><button type="submit" className="btn btn-gold" disabled={!name.trim() || saving}>{saving ? 'Salvataggio…' : <><Sparkles size={15} />{initialFolder ? 'Salva modifiche' : 'Crea cartella'}</>}</button></div>
         </form>
-      </div>
+      </section>
     </div>
   );
 };

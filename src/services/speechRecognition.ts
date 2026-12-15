@@ -153,9 +153,11 @@ export async function startAudioRecording(
   const audioChunks: Blob[] = [];
   const startTime = Date.now();
   let transcript = '';
+  let acceptingLiveTranscript = true;
 
   // Start speech recognition alongside recording
   const speech = createSpeechRecognizer((text) => {
+    if (!acceptingLiveTranscript) return;
     transcript = text;
     if (onTranscriptUpdate) onTranscriptUpdate(text);
   });
@@ -184,16 +186,13 @@ export async function startAudioRecording(
           const url = URL.createObjectURL(blob);
 
           if (speech) {
+            acceptingLiveTranscript = false;
             const finalT = speech.stop();
             if (finalT) transcript = finalT;
           }
 
           // Release microphone
           stream.getTracks().forEach(track => track.stop());
-
-          if (!transcript.trim()) {
-            transcript = 'Messaggio vocale registrato 🎙️';
-          }
 
           resolve({ blob, url, duration, transcript: transcript.trim() });
         };
@@ -210,13 +209,16 @@ async function getWhisperPipeline() {
   if (!whisperPipelinePromise) {
     whisperPipelinePromise = (async () => {
       const { pipeline } = await import('@huggingface/transformers');
-      return pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny');
-    })();
+      return pipeline('automatic-speech-recognition', 'Xenova/whisper-base');
+    })().catch((error) => {
+      whisperPipelinePromise = null;
+      throw error;
+    });
   }
   return whisperPipelinePromise;
 }
 
-async function decodeAudioTo16kMono(file: File): Promise<Float32Array> {
+async function decodeAudioTo16kMono(file: Blob): Promise<Float32Array> {
   const arrayBuffer = await file.arrayBuffer();
   const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
   const audioCtx = new AudioCtx({ sampleRate: 16000 });
@@ -242,25 +244,20 @@ async function decodeAudioTo16kMono(file: File): Promise<Float32Array> {
 }
 
 /**
- * Transcribes an uploaded audio file in-browser using Whisper (Xenova/whisper-tiny).
+ * Transcribes audio in-browser using multilingual Whisper Base.
  */
-export async function transcribeAudioFile(file: File): Promise<string> {
-  try {
-    const [audioData, transcriber] = await Promise.all([
-      decodeAudioTo16kMono(file),
-      getWhisperPipeline(),
-    ]);
-    const result = await transcriber(audioData, {
-      language: 'italian',
-      task: 'transcribe',
-    });
-    const text = (Array.isArray(result) ? result[0]?.text : result?.text) || '';
-    if (text.trim()) {
-      return text.trim();
-    }
-  } catch (err) {
-    console.warn('Whisper transcription fallback:', err);
-  }
-  const name = file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
-  return `Messaggio audio: "${name}"`;
+export async function transcribeAudioFile(file: Blob): Promise<string> {
+  const [audioData, transcriber] = await Promise.all([
+    decodeAudioTo16kMono(file),
+    getWhisperPipeline(),
+  ]);
+  const result = await transcriber(audioData, {
+    language: 'italian',
+    task: 'transcribe',
+    chunk_length_s: 30,
+    stride_length_s: 5,
+  });
+  const text = (Array.isArray(result) ? result[0]?.text : result?.text) || '';
+  if (!text.trim()) throw new Error('Non sono riuscito a riconoscere parole nell’audio.');
+  return text.trim();
 }

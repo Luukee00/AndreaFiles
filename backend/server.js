@@ -104,9 +104,9 @@ async function initializeDatabase() {
       { id: 'generale', name: 'Momenti & Dediche', icon: '✨', description: 'Pensieri liberi e foto spontanee', color: '#eab308', bgGradient: 'from-yellow-500/20 to-amber-600/20', isDefault: true, createdAt: 7 }
     ];
 
-    for (const folder of defaultFolders) {
-      const existing = await pool.query('SELECT id FROM folders WHERE id = $1', [folder.id]);
-      if (existing.rows.length === 0) {
+    const existingFolders = await pool.query('SELECT id FROM folders LIMIT 1');
+    if (existingFolders.rows.length === 0) {
+      for (const folder of defaultFolders) {
         await pool.query(
           'INSERT INTO folders (id, name, icon, description, color, bgGradient, isDefault, createdAt) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
           [folder.id, folder.name, folder.icon, folder.description, folder.color, folder.bgGradient, folder.isDefault, folder.createdAt]
@@ -150,12 +150,35 @@ app.post('/api/folders', async (req, res) => {
   }
 });
 
+app.patch('/api/folders/:id', async (req, res) => {
+  try {
+    const fields = { name: 'name', icon: 'icon', description: 'description', color: 'color', bgGradient: 'bgGradient' };
+    const updates = [];
+    const values = [];
+    for (const [key, column] of Object.entries(fields)) {
+      if (req.body[key] !== undefined) {
+        values.push(req.body[key]);
+        updates.push(`${column} = $${values.length}`);
+      }
+    }
+    if (!updates.length) return res.status(400).json({ error: 'No fields to update' });
+    values.push(req.params.id);
+    const result = await pool.query(`UPDATE folders SET ${updates.join(', ')} WHERE id = $${values.length} RETURNING *`, values);
+    if (!result.rows.length) return res.status(404).json({ error: 'Folder not found' });
+    res.json(mapFolderRow(result.rows[0]));
+  } catch (error) {
+    console.error('Error updating folder:', error);
+    res.status(500).json({ error: 'Failed to update folder' });
+  }
+});
+
 app.delete('/api/folders/:id', async (req, res) => {
   try {
     const { id } = req.params;
+    const destination = await pool.query('SELECT id FROM folders WHERE id <> $1 ORDER BY createdAt LIMIT 1', [id]);
+    if (!destination.rows.length) return res.status(400).json({ error: 'At least one folder must remain' });
 
-    // First, update items in this folder to use 'generale' folder
-    await pool.query('UPDATE items SET folderId = $1 WHERE folderId = $2', ['generale', id]);
+    await pool.query('UPDATE items SET folderId = $1 WHERE folderId = $2', [destination.rows[0].id, id]);
 
     // Then delete the folder
     await pool.query('DELETE FROM folders WHERE id = $1', [id]);
@@ -243,16 +266,20 @@ app.post('/api/items', async (req, res) => {
 app.patch('/api/items/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const { folderId, title, caption, tags, audioTranscript } = req.body;
+    const allowed = {
+      folderId: 'folderId', title: 'title', caption: 'caption', tags: 'tags', audioTranscript: 'audioTranscript',
+      author: 'author', type: 'type', timestamp: 'timestamp', isFavorite: 'isFavorite',
+      detectedCategory: 'detectedCategory', aiSuggestedFolder: 'aiSuggestedFolder', audioDuration: 'audioDuration',
+      dataUrl: 'dataUrl', thumbnailUrl: 'thumbnailUrl', isTranscribing: 'isTranscribing',
+    };
     const updates = [];
     const values = [];
-    let idx = 1;
-
-    if (folderId !== undefined) { updates.push(`folderId = $${idx++}`); values.push(folderId); }
-    if (title !== undefined) { updates.push(`title = $${idx++}`); values.push(title); }
-    if (caption !== undefined) { updates.push(`caption = $${idx++}`); values.push(caption); }
-    if (tags !== undefined) { updates.push(`tags = $${idx++}`); values.push(tags); }
-    if (audioTranscript !== undefined) { updates.push(`audioTranscript = $${idx++}`); values.push(audioTranscript); }
+    for (const [key, column] of Object.entries(allowed)) {
+      if (req.body[key] !== undefined) {
+        values.push(req.body[key]);
+        updates.push(`${column} = $${values.length}`);
+      }
+    }
 
     if (updates.length === 0) {
       return res.status(400).json({ error: 'No fields to update' });
@@ -260,7 +287,7 @@ app.patch('/api/items/:id', async (req, res) => {
 
     values.push(id);
     const result = await pool.query(
-      `UPDATE items SET ${updates.join(', ')} WHERE id = $${idx} RETURNING *`,
+      `UPDATE items SET ${updates.join(', ')} WHERE id = $${values.length} RETURNING *`,
       values
     );
     if (result.rows.length === 0) {

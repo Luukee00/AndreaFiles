@@ -53,61 +53,30 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-/* ────────────── INIT (local fallback) ────────────── */
-
-let initPromise: Promise<void> | null = null;
-
-function initializeLocalFallback(): Promise<void> {
-  if (!initPromise) {
-    initPromise = (async () => {
-      const folderCount = await db.folders.count();
-      if (folderCount === 0) {
-        await db.folders.bulkPut(DEFAULT_FOLDERS);
-      }
-    })();
-  }
-  return initPromise;
-}
-
 /* ────────────── PUBLIC API ────────────── */
 
 export async function getAllFolders(): Promise<Folder[]> {
-  try {
-    const folders = await apiFetch<Folder[]>('/api/folders');
-    // Sync to local cache
-    if (folders.length > 0) {
-      await db.folders.bulkPut(folders).catch(() => {});
-    }
-    return folders;
-  } catch (err) {
-    console.warn('Backend unreachable, using local fallback for folders:', err);
-    await initializeLocalFallback();
-    return db.folders.toArray();
-  }
+  const folders = await apiFetch<Folder[]>('/api/folders');
+  if (folders.length > 0) await db.folders.bulkPut(folders).catch(() => {});
+  return folders;
 }
 
 export async function addFolder(folder: Omit<Folder, 'createdAt'>): Promise<Folder> {
-  try {
-    const created = await apiFetch<Folder>('/api/folders', {
-      method: 'POST',
-      body: JSON.stringify(folder),
-    });
-    await db.folders.put(created).catch(() => {});
-    return created;
-  } catch (err) {
-    console.warn('Backend unreachable, saving folder locally:', err);
-    const f: Folder = { ...folder, createdAt: Date.now() };
-    await db.folders.put(f);
-    return f;
-  }
+  const created = await apiFetch<Folder>('/api/folders', { method: 'POST', body: JSON.stringify(folder) });
+  await db.folders.put(created).catch(() => {});
+  return created;
+}
+
+export async function updateFolder(id: string, patch: Partial<Pick<Folder, 'name' | 'icon' | 'description' | 'color' | 'bgGradient'>>): Promise<Folder> {
+  const updated = await apiFetch<Folder>(`/api/folders/${encodeURIComponent(id)}`, {
+    method: 'PATCH', body: JSON.stringify(patch),
+  });
+  await db.folders.put(updated).catch(() => {});
+  return updated;
 }
 
 export async function deleteFolder(id: string): Promise<void> {
-  try {
-    await apiFetch<void>(`/api/folders/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  } catch (err) {
-    console.warn('Backend unreachable, deleting folder locally:', err);
-  }
+  await apiFetch<void>(`/api/folders/${encodeURIComponent(id)}`, { method: 'DELETE' });
   await db.folders.delete(id).catch(() => {});
   const items = await db.items.where('folderId').equals(id).toArray().catch(() => []);
   for (const item of items) {
@@ -116,17 +85,9 @@ export async function deleteFolder(id: string): Promise<void> {
 }
 
 export async function getAllItems(): Promise<MediaItem[]> {
-  try {
-    const items = await apiFetch<MediaItem[]>('/api/items');
-    if (items.length > 0) {
-      await db.items.bulkPut(items).catch(() => {});
-    }
-    return items;
-  } catch (err) {
-    console.warn('Backend unreachable, using local fallback for items:', err);
-    await initializeLocalFallback();
-    return db.items.toArray();
-  }
+  const items = await apiFetch<MediaItem[]>('/api/items');
+  if (items.length > 0) await db.items.bulkPut(items).catch(() => {});
+  return items;
 }
 
 export async function addItem(
@@ -143,83 +104,33 @@ export async function addItem(
       '🎉': item.reactions?.['🎉'] ?? 1
     }
   };
-  try {
-    const created = await apiFetch<MediaItem>('/api/items', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    await db.items.put(created).catch(() => {});
-    return created;
-  } catch (err) {
-    console.warn('Backend unreachable, saving item locally:', err);
-    const newItem: MediaItem = payload as MediaItem;
-    await db.items.put(newItem);
-    return newItem;
-  }
+  const created = await apiFetch<MediaItem>('/api/items', { method: 'POST', body: JSON.stringify(payload) });
+  await db.items.put(created).catch(() => {});
+  return created;
 }
 
 export async function updateItem(
   id: string,
-  patch: Partial<Pick<MediaItem, 'folderId' | 'title' | 'caption' | 'tags' | 'audioTranscript'>>
+  patch: Partial<Omit<MediaItem, 'id'>>
 ): Promise<MediaItem | undefined> {
-  try {
-    const updated = await apiFetch<MediaItem>(`/api/items/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
-    });
-    await db.items.put(updated).catch(() => {});
-    return updated;
-  } catch (err) {
-    console.warn('Backend unreachable, updating item locally:', err);
-    await db.items.update(id, patch).catch(() => {});
-    return db.items.get(id);
-  }
+  const updated = await apiFetch<MediaItem>(`/api/items/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) });
+  await db.items.put(updated).catch(() => {});
+  return updated;
 }
 
 export async function deleteItem(id: string): Promise<void> {
-  try {
-    await apiFetch<void>(`/api/items/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  } catch (err) {
-    console.warn('Backend unreachable, deleting item locally:', err);
-  }
+  await apiFetch<void>(`/api/items/${encodeURIComponent(id)}`, { method: 'DELETE' });
   await db.items.delete(id).catch(() => {});
 }
 
 export async function addReaction(id: string, emoji: keyof ReactionCounts): Promise<MediaItem | undefined> {
-  try {
-    const updated = await apiFetch<MediaItem>(
-      `/api/items/${encodeURIComponent(id)}/reactions/${encodeURIComponent(emoji)}`,
-      { method: 'POST' }
-    );
-    await db.items.put(updated).catch(() => {});
-    return updated;
-  } catch (err) {
-    console.warn('Backend unreachable, updating reaction locally:', err);
-    const item = await db.items.get(id);
-    if (item) {
-      item.reactions[emoji] = (item.reactions[emoji] || 0) + 1;
-      await db.items.put(item);
-      return item;
-    }
-    return undefined;
-  }
+  const updated = await apiFetch<MediaItem>(`/api/items/${encodeURIComponent(id)}/reactions/${encodeURIComponent(emoji)}`, { method: 'POST' });
+  await db.items.put(updated).catch(() => {});
+  return updated;
 }
 
 export async function toggleFavorite(id: string): Promise<MediaItem | undefined> {
-  try {
-    const updated = await apiFetch<MediaItem>(`/api/items/${encodeURIComponent(id)}/favorite`, {
-      method: 'POST',
-    });
-    await db.items.put(updated).catch(() => {});
-    return updated;
-  } catch (err) {
-    console.warn('Backend unreachable, toggling favorite locally:', err);
-    const item = await db.items.get(id);
-    if (item) {
-      item.isFavorite = !item.isFavorite;
-      await db.items.put(item);
-      return item;
-    }
-    return undefined;
-  }
+  const updated = await apiFetch<MediaItem>(`/api/items/${encodeURIComponent(id)}/favorite`, { method: 'POST' });
+  await db.items.put(updated).catch(() => {});
+  return updated;
 }
