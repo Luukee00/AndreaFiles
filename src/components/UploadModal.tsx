@@ -1,9 +1,57 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { X, Mic, Upload, Sparkles, Wand2, Square, Play, Pause, RefreshCw, CheckCircle2, FileAudio, AlertCircle } from 'lucide-react';
+import { X, Mic, Upload, Sparkles, Square, Play, Pause, RefreshCw, CheckCircle2, FileAudio, AlertCircle } from 'lucide-react';
 import type { Folder, MediaItem, MediaType } from '../types';
-import { classifyImage, classifyText, type ClassificationResult } from '../services/aiClassifier';
 import { startAudioRecording, transcribeAudioFile, isSpeechRecognitionSupported } from '../services/speechRecognition';
 import { blobToDataUrl } from '../services/storage';
+
+const MAX_PHOTO_BYTES = 2.8 * 1024 * 1024;
+
+async function optimizePhoto(file: File): Promise<Blob> {
+  let bitmap: ImageBitmap | null = null;
+  let objectUrl: string | null = null;
+  let image: CanvasImageSource & { width: number; height: number };
+  if (typeof createImageBitmap === 'function') {
+    bitmap = await createImageBitmap(file);
+    image = bitmap;
+  } else {
+    objectUrl = URL.createObjectURL(file);
+    const element = new Image();
+    element.src = objectUrl;
+    try { await element.decode(); }
+    catch { URL.revokeObjectURL(objectUrl); throw new Error('Il telefono non riesce a leggere questo formato immagine. Scegli una foto JPEG o PNG.'); }
+    image = element;
+  }
+  try {
+    const scale = Math.min(1, 1920 / Math.max(image.width, image.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Il browser non riesce a elaborare questa immagine.');
+    context.imageSmoothingQuality = 'high';
+
+    for (let attempt = 0; attempt < 8; attempt++) {
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const quality = [0.84, 0.78, 0.72, 0.66][attempt % 4];
+      let blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', quality));
+      if (!blob || blob.type !== 'image/webp') {
+        context.save();
+        context.globalCompositeOperation = 'destination-over';
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.restore();
+        blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+      }
+      if (blob && blob.size <= MAX_PHOTO_BYTES) return blob;
+      canvas.width = Math.max(1, Math.round(canvas.width * 0.82));
+      canvas.height = Math.max(1, Math.round(canvas.height * 0.82));
+    }
+    throw new Error('La foto è troppo grande per essere ridotta in modo sicuro. Prova a scegliere una foto più piccola.');
+  } finally {
+    bitmap?.close();
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  }
+}
 
 interface UploadModalProps {
   isOpen: boolean;
@@ -25,11 +73,12 @@ export const UploadModal: React.FC<UploadModalProps> = ({
   const [caption, setCaption] = useState('');
   const [selectedFolderId, setSelectedFolderId] = useState(currentFolderId !== 'all' ? currentFolderId : 'generale');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   // Photo
   const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
-  const [isAnalyzingImage, setIsAnalyzingImage] = useState(false);
-  const [aiResult, setAiResult] = useState<ClassificationResult | null>(null);
+  const [isPreparingPhoto, setIsPreparingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
 
   // Video
   const [videoDataUrl, setVideoDataUrl] = useState<string | null>(null);
@@ -61,23 +110,18 @@ export const UploadModal: React.FC<UploadModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handlePhotoSelect = (file: File) => {
+  const handlePhotoSelect = async (file: File) => {
     if (!title) setTitle(file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' '));
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-      const dataUrl = e.target?.result as string;
-      setPhotoDataUrl(dataUrl);
-      setIsAnalyzingImage(true);
-      try {
-        const result = await classifyImage(dataUrl, file.name, caption);
-        setAiResult(result);
-        const matched = folders.find(f => f.id === result.suggestedFolderId);
-        if (matched) setSelectedFolderId(matched.id);
-      } finally {
-        setIsAnalyzingImage(false);
-      }
-    };
-    reader.readAsDataURL(file);
+    setPhotoError(null);
+    setSubmitError(null);
+    setIsPreparingPhoto(true);
+    try {
+      const optimized = await optimizePhoto(file);
+      setPhotoDataUrl(await blobToDataUrl(optimized));
+    } catch (cause) {
+      setPhotoError(cause instanceof Error ? cause.message : 'Non è stato possibile preparare la foto.');
+      setPhotoDataUrl(null);
+    } finally { setIsPreparingPhoto(false); }
   };
 
   const handleStartRecording = async () => {
@@ -162,7 +206,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
 
   const resetForm = () => {
     setTitle(''); setAuthor(''); setCaption('');
-    setPhotoDataUrl(null); setAiResult(null);
+    setPhotoDataUrl(null); setPhotoError(null); setSubmitError(null);
     setVideoDataUrl(null); setVideoError(null);
     setAudioDataUrl(null); setAudioTranscript('');
     setTranscriptionError(null); setIsTranscribing(false);
@@ -178,22 +222,15 @@ export const UploadModal: React.FC<UploadModalProps> = ({
     if (!title) setTitle(file.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' '));
     const dataUrl = await blobToDataUrl(file);
     setVideoDataUrl(dataUrl);
-    const res = classifyText(`${file.name} ${title} ${caption}`, folders);
-    setAiResult(res);
-    if (currentFolderId === 'all' && res.suggestedFolderId !== 'generale') {
-      setSelectedFolderId(res.suggestedFolderId);
-    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !author.trim()) return;
     setIsSubmitting(true);
+    setSubmitError(null);
     try {
-      const finalAi = aiResult || (activeTab !== 'photo'
-        ? classifyText(`${title} ${caption} ${audioTranscript}`, folders)
-        : null);
-      const tags = ['compleanno', 'andrea', ...(finalAi?.tags || [])];
+      const tags = ['compleanno', 'andrea'];
       const mediaDataUrl =
         activeTab === 'photo' ? photoDataUrl :
         activeTab === 'video' ? videoDataUrl :
@@ -204,15 +241,20 @@ export const UploadModal: React.FC<UploadModalProps> = ({
         title: title.trim(),
         caption: caption.trim() || undefined,
         author: author.trim(),
-        folderId: selectedFolderId || finalAi?.suggestedFolderId || 'generale',
+        folderId: selectedFolderId || 'generale',
         tags,
         dataUrl: mediaDataUrl || undefined,
         audioDuration: activeTab === 'audio' ? audioDuration : undefined,
         audioTranscript: activeTab === 'audio' ? audioTranscript : undefined,
-        detectedCategory: finalAi?.folderName || undefined
+        detectedCategory: undefined
       });
       resetForm();
       onClose();
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Errore sconosciuto';
+      setSubmitError(message.includes('413') || message.includes('FUNCTION_PAYLOAD_TOO_LARGE')
+        ? 'Il file supera il limite di caricamento di Vercel. Prova con una foto più piccola.'
+        : `Il ricordo non è stato caricato. ${message}`);
     } finally {
       setIsSubmitting(false);
     }
@@ -283,45 +325,29 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             {activeTab === 'photo' && (
               <div>
                 <input ref={fileInputRef} type="file" accept="image/*" className="hidden" style={{ display: 'none' }}
-                  onChange={e => { const f = e.target.files?.[0]; if (f) handlePhotoSelect(f); }} />
+                      onChange={e => { const f = e.target.files?.[0]; if (f) void handlePhotoSelect(f); }} />
 
                 {!photoDataUrl ? (
                   <div
                     className="dropzone"
                     onClick={() => fileInputRef.current?.click()}
                     onDragOver={e => e.preventDefault()}
-                    onDrop={e => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) handlePhotoSelect(f); }}
+                    onDrop={e => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) void handlePhotoSelect(f); }}
                   >
-                    <Upload size={28} color="var(--text-3)" style={{ marginBottom: 10 }} />
-                    <p style={{ fontWeight: 700, color: 'var(--text)', margin: '0 0 4px' }}>Trascina la foto qui</p>
-                    <p style={{ fontSize: 13, color: 'var(--text-3)', margin: 0 }}>
-                      oppure <span style={{ color: 'var(--gold)', textDecoration: 'underline', cursor: 'pointer' }}>sfoglia i file</span>
-                    </p>
+                    {isPreparingPhoto ? <><RefreshCw size={24} className="animate-spin" color="var(--gold)" /><p style={{ fontWeight: 700, color: 'var(--text)' }}>Ottimizzo la foto per il caricamento…</p></> : <><Upload size={28} color="var(--text-3)" style={{ marginBottom: 10 }} /><p style={{ fontWeight: 700, color: 'var(--text)', margin: '0 0 4px' }}>Trascina la foto qui</p><p style={{ fontSize: 13, color: 'var(--text-3)', margin: 0 }}>oppure <span style={{ color: 'var(--gold)', textDecoration: 'underline', cursor: 'pointer' }}>sfoglia i file</span></p></>}
                   </div>
                 ) : (
                   <div style={{ borderRadius: 10, overflow: 'hidden', border: '1px solid var(--border)', position: 'relative' }}>
                     <img src={photoDataUrl} alt="Preview" style={{ width: '100%', maxHeight: 260, objectFit: 'contain', display: 'block', background: '#f0ece5' }} />
                     <button
                       type="button"
-                      onClick={() => { setPhotoDataUrl(null); setAiResult(null); }}
+                      onClick={() => { setPhotoDataUrl(null); setPhotoError(null); }}
                       style={{ position: 'absolute', top: 8, right: 8, width: 28, height: 28, borderRadius: 6, background: 'rgba(0,0,0,0.55)', color: '#fff', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
                     ><X size={14} /></button>
 
-                    {/* AI badge */}
-                    <div style={{ padding: '10px 14px', background: 'var(--surface-2)', display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <Wand2 size={14} color="var(--gold)" style={{ flexShrink: 0 }} />
-                      {isAnalyzingImage ? (
-                        <span style={{ fontSize: 12, color: 'var(--text-3)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <RefreshCw size={12} className="animate-spin" /> Analisi AI in corso...
-                        </span>
-                      ) : aiResult ? (
-                        <span style={{ fontSize: 12, color: 'var(--text-2)' }}>
-                          <strong style={{ color: 'var(--gold-dark)' }}>AI:</strong> {aiResult.folderName} · {Math.round(aiResult.confidence * 100)}% match · {aiResult.explanation}
-                        </span>
-                      ) : null}
-                    </div>
                   </div>
                 )}
+                {photoError && <p role="alert" style={{ margin: '8px 0 0', color: '#9f302a', fontSize: 12 }}>{photoError}</p>}
               </div>
             )}
 
@@ -353,7 +379,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                       <video src={videoDataUrl} controls playsInline style={{ width: '100%', maxHeight: 240, display: 'block' }} />
                       <button
                         type="button"
-                        onClick={() => { setVideoDataUrl(null); setAiResult(null); }}
+                        onClick={() => setVideoDataUrl(null)}
                         style={{
                           position: 'absolute', top: 8, right: 8,
                           background: 'rgba(0,0,0,0.65)', color: '#fff',
@@ -567,7 +593,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             {/* Submit */}
             <button
               type="submit"
-              disabled={isSubmitting || isTranscribing || (activeTab === 'photo' && !photoDataUrl) || (activeTab === 'video' && !videoDataUrl) || (activeTab === 'audio' && !audioDataUrl)}
+              disabled={isSubmitting || isPreparingPhoto || isTranscribing || (activeTab === 'photo' && !photoDataUrl) || (activeTab === 'video' && !videoDataUrl) || (activeTab === 'audio' && !audioDataUrl)}
               className="btn btn-gold"
               style={{ width: '100%', padding: '13px 20px', fontSize: 14, borderRadius: 10 }}
             >
@@ -576,6 +602,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
                 : <><Sparkles size={16} /> Pubblica Ricordo</>
               }
             </button>
+            {submitError && <p role="alert" style={{ margin: '-5px 0 0', padding: '10px 12px', borderRadius: 9, color: '#9f302a', background: '#fff1f0', border: '1px solid #f3c5c1', fontSize: 12 }}>{submitError}</p>}
           </div>
         </form>
       </div>
